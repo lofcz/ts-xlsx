@@ -34,6 +34,7 @@ const DIST = join(ROOT, 'dist');
 // Chart import, chartEx, native drawing/metadata features and editor-preserving merges add
 // about 100 KB to the codec. The model and streaming entry still exclude the reader.
 // Merging a sheet by its markup and a drawing object by object adds about 45 KB more to the same closures.
+// Reading a package by its central directory, and refusing one that is a bomb, grew every closure that reads.
 const TOTAL_BUDGET_BYTES = 960 * 1024;
 
 // Roughly a tenth of headroom over the measured closure, per entry: enough that ordinary growth is
@@ -46,7 +47,7 @@ const ENTRY_BUDGETS_KB: Readonly<Record<string, number>> = {
   './csv': 305,
   // The streaming writer and the write half it rides on, and nothing of the reader: a jump here is
   // the read path arriving, which would mean the entry had stopped being about one thing.
-  './node': 650,
+  './node': 680,
   './vba': 57,
   './customui': 16,
   // The taxonomy reaches nothing but itself, and that is the point: classifying a failure must
