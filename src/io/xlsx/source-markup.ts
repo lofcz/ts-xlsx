@@ -18,8 +18,10 @@ import {xmlChild, xmlChildren, xmlSerialize, xmlTree, type XmlNode} from '../../
 import {textAttr} from '../../xml/xml.ts';
 import {RELATIONSHIPS_NS} from '../opc/namespaces.ts';
 import type {XfStyle} from '../style/xf-style.ts';
+import type {SharedString} from './cell-value.ts';
 import {CF_EXT_URI, DATA_VALIDATION_EXT_URI, SPREADSHEETML_NS} from './namespaces.ts';
 import {SHEET_CHILD_ORDER} from './preserved-xml.ts';
+import {sharedStringXml} from './shared-strings.ts';
 import {SPARKLINE_URI} from './sparklines.ts';
 import {transitionalPart} from './strict-parts.ts';
 
@@ -62,6 +64,8 @@ export interface PackageMarkup {
   readonly sheets: Map<Worksheet, SheetMarkup>;
   readonly sheetIds: Map<Worksheet, number>;
   bookViews?: XmlNode | undefined;
+  /** The pooled strings with readings, by what the writer renders their text to. */
+  strings?: ReadonlyMap<string, string> | undefined;
   /**
    * Keep every drawing whole rather than reading its pictures into the model, which holds a picture's
    * place, crop and link but not its border or effects.
@@ -93,6 +97,7 @@ export interface PackageMarkupEdit {
   readonly sheets: ReadonlyMap<Worksheet, SheetMarkupEdit>;
   readonly sheetIds: ReadonlyMap<Worksheet, number>;
   readonly bookViews?: XmlNode | undefined;
+  readonly strings?: ReadonlyMap<string, string> | undefined;
 }
 
 // The elements a sheet holds at most once and the writer spells from the model, with their children in
@@ -231,6 +236,43 @@ function selfContained(node: XmlNode, namespaces: ReadonlyMap<string, string>): 
     if (uri !== undefined && attrs[`xmlns:${prefix}`] === undefined) attrs[`xmlns:${prefix}`] = uri;
   }
   return {...node, attrs};
+}
+
+/**
+ * The entries of the string pool that hold more than their text: the readings Excel keeps beside Japanese
+ * text, and how it shows them. The model has the text alone.
+ */
+export function capturePhonetics(
+  source: string,
+  strings: readonly SharedString[],
+): ReadonlyMap<string, string> {
+  const phonetics = new Map<string, string>();
+  if (!/<(?:[\w.-]+:)?(?:rPh|phoneticPr)\b/.test(source)) return phonetics;
+  const xml = transitional(source);
+  const {attrs, children} = childRanges(xml);
+  const namespaces = namespacesOf(attrs);
+  children
+    .filter(({name}) => name === 'si')
+    .forEach(({start, end}, index) => {
+      const text = xml.slice(start, end),
+        value = strings[index];
+      if (value === undefined || !/<(?:[\w.-]+:)?(?:rPh|phoneticPr)\b/.test(text)) return;
+      const entry = normalized(xmlTree(text), namespaces);
+      // The font of the readings is named by its place in the source's font table. The written one keeps
+      // only the default font in its place.
+      for (const properties of xmlChildren(entry, 'phoneticPr')) properties.attrs.fontId = '0';
+      const key = sharedStringXml(value);
+      // One text may be pooled twice, with readings and without: the readings are what would be lost.
+      const known = phonetics.get(key);
+      if (known === undefined || !known.includes('<rPh'))
+        phonetics.set(
+          key,
+          xmlChildren(entry)
+            .map((child) => xmlSerialize(child))
+            .join(''),
+        );
+    });
+  return phonetics;
 }
 
 /** The markup of one sheet part, with the comments part that belongs to it. */

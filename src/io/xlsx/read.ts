@@ -81,7 +81,12 @@ import {
   workbookViewPass,
 } from './read-workbook-xml.ts';
 import {worksheetPass} from './read-worksheet.ts';
-import {captureBookViews, captureSheetMarkup, type PackageMarkup} from './source-markup.ts';
+import {
+  captureBookViews,
+  capturePhonetics,
+  captureSheetMarkup,
+  type PackageMarkup,
+} from './source-markup.ts';
 
 /**
  * Read a spreadsheet package into a {@link Workbook}.
@@ -133,9 +138,8 @@ export function readPackage(data: Uint8Array, options: InternalReadOptions): Wor
   // readers below. It used to be held as a raw string and handed to three separate scanners, which
   // also left two different idioms for "reach a related part" side by side in one function.
   const workbookRels = readPartRelationships(documentPath, partText);
-  const sharedStrings = parseSharedStrings(
-    workbookRels.relatedTextOrPath('sharedStrings', SHARED_STRINGS_PART),
-  );
+  const stringsXml = workbookRels.relatedTextOrPath('sharedStrings', SHARED_STRINGS_PART);
+  const sharedStrings = parseSharedStrings(stringsXml);
   // The style table resolves a cell/row/column style index to its facets (fill, number
   // format); a package without one (a hand-rolled foreign file) yields an empty table and
   // every index reads as unstyled.
@@ -233,7 +237,11 @@ export function readPackage(data: Uint8Array, options: InternalReadOptions): Wor
   // in the order, and every `localSheetId` that indexes past it. `sheetOrder` therefore carries the
   // name the model ended up with, which is what a scoped defined name has to resolve against.
   const {markup} = context;
-  if (markup !== undefined) markup.bookViews = captureBookViews(workbookXml);
+  if (markup !== undefined) {
+    markup.bookViews = captureBookViews(workbookXml);
+    // Of the source alone, as its drawings are: what the editor's strings hold beside their text is its own.
+    if (markup.keepDrawings) markup.strings = capturePhonetics(stringsXml, sharedStrings);
+  }
   for (const {name, relId, state, sheetId} of repairedSheetNames(sheets.result())) {
     const target = workbookRels.byId(relId)?.target;
     const sheet = workbook.addWorksheet(name, state === undefined ? undefined : {state});

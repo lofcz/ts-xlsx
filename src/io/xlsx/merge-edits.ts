@@ -5,7 +5,7 @@ import {modelEqual, patchKeyed, patchModel} from '../../core/model-patch.ts';
 import {pickStyleFacets} from '../../core/style.ts';
 import {type CellValue, isFormulaValue, isSharedFormulaValue} from '../../core/value.ts';
 import type {Workbook} from '../../core/workbook.ts';
-import type {Worksheet} from '../../core/worksheet.ts';
+import type {Worksheet, WorksheetModel} from '../../core/worksheet.ts';
 import {AuthoringError} from '../../errors.ts';
 import {mergeXml} from '../../xml/xml-merge.ts';
 import {xmlSerialize, xmlTree} from '../../xml/xml-tree.ts';
@@ -242,7 +242,18 @@ function mergeSheet(
     );
     if (plain.length > 0 && nextCells.has(`${cell.row}:${cell.col}`)) cell[PLAIN_FACETS] = plain;
   }
-  const merged = patchModel(current, previous, next) ?? next;
+  // The parts merged one by one are left out of the whole, which copies what it compares.
+  const whole = (model: WorksheetModel): WorksheetModel => ({
+    ...model,
+    cells: [],
+    rows: [],
+    columns: [],
+    charts: [],
+    shapes: [],
+    conditionalFormattings: [],
+    tables: [],
+  });
+  const merged = patchModel(whole(current), whole(previous), whole(next)) ?? next;
   const charts = mergeCharts(source, baseline, edited);
   const remapStyles = <T>(value: T): T => {
     if (Array.isArray(value)) return value.map(remapStyles) as T;
@@ -546,10 +557,13 @@ export function mergeXlsxEdits(
   );
   const data = writePackage(original, {
     chartCacheDiagnostics: cacheDiagnostics,
+    // A text the source holds once is not to be repeated in every cell that shows it.
+    useSharedStrings: true,
     markup: {
       sheets: markup,
       sheetIds: sheetIdsOf(ordered, originalMarkup),
       ...(bookViews === undefined ? {} : {bookViews}),
+      strings: originalMarkup.strings,
     },
   });
   diagnostics.push(

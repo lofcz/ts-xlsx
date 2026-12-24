@@ -12,6 +12,7 @@
 
 import type {RichTextValue} from '../../core/value.ts';
 import {textElement, XML_DECLARATION} from '../../xml/xml.ts';
+import type {SharedString} from './cell-value.ts';
 import {SPREADSHEETML_NS} from './namespaces.ts';
 import {richTextRunsXml} from './rich-text.ts';
 
@@ -20,22 +21,48 @@ import {richTextRunsXml} from './rich-text.ts';
  * `t="s"` cell writes as its `<v>`; identical entries collapse to one, so `count` (total references)
  * and `uniqueCount` (distinct entries) diverge exactly as Excel records them. Each entry is stored as
  * its rendered `<si>` inner XML, which is also its dedup key: a plain string (`<t>…`) and rich runs
- * (`<r>…`) render to distinct markup, so the two kinds never collide in the pool.
+ * (`<r>…`) render to distinct markup, so the two kinds never collide in the pool. A value is looked
+ * up as it is before it is rendered, since a long one repeated in every cell would be rendered for each.
  */
 export class SharedStringTable {
   readonly #indexByEntry = new Map<string, number>();
+  readonly #indexByText = new Map<string, number>();
+  readonly #indexByRuns = new WeakMap<object, number>();
   readonly #entries: string[] = [];
+  readonly #source: ReadonlyMap<string, string>;
   #references = 0;
+
+  /**
+   * @param source - what a merge writes in place of an entry it renders, by that rendering: the entry as the
+   *   source has it, with the readings of its text.
+   */
+  constructor(source: ReadonlyMap<string, string> = new Map()) {
+    this.#source = source;
+  }
 
   /** Intern a plain or rich string and return its `<si>` index, reusing the entry when it repeats. */
   intern(value: string | RichTextValue): number {
     this.#references += 1;
-    const inner = typeof value === 'string' ? textElement(value) : richTextRunsXml(value.richText);
+    if (typeof value !== 'string') {
+      const {richText} = value;
+      const index = this.#indexByRuns.get(richText) ?? this.#entry(richTextRunsXml(richText));
+      this.#indexByRuns.set(richText, index);
+      return index;
+    }
+    let index = this.#indexByText.get(value);
+    if (index === undefined) {
+      index = this.#entry(textElement(value));
+      this.#indexByText.set(value, index);
+    }
+    return index;
+  }
+
+  #entry(inner: string): number {
     const existing = this.#indexByEntry.get(inner);
     if (existing !== undefined) return existing;
     const index = this.#entries.length;
     this.#indexByEntry.set(inner, index);
-    this.#entries.push(inner);
+    this.#entries.push(this.#source.get(inner) ?? inner);
     return index;
   }
 
@@ -54,4 +81,9 @@ export class SharedStringTable {
       '</sst>'
     );
   }
+}
+
+/** The markup a string renders to, which is what the pool knows it by. */
+export function sharedStringXml(value: SharedString): string {
+  return typeof value === 'string' ? textElement(value) : richTextRunsXml(value.richText);
 }

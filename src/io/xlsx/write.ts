@@ -868,7 +868,9 @@ export function buildPackageParts(
 
   // With the option on, plain string cell values are pooled into a shared-strings table interned
   // during the sheet pass (like the style registry); a null table keeps every string inline.
-  const sharedStrings = options.useSharedStrings ? new SharedStringTable() : null;
+  const sharedStrings = options.useSharedStrings
+    ? new SharedStringTable(options.markup?.strings)
+    : null;
   // The streaming writer supplies its own registry (already seeded, and already carrying its eagerly
   // flushed rows' styles); the buffered path seeds a fresh one here.
   const styles = options.styles ?? createStyleRegistry(workbook);

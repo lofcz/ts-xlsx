@@ -80,10 +80,11 @@ const furnished = (): Uint8Array =>
   });
 
 test('a merge keeps the sheet settings the model holds only in part', () => {
-  const xml = partText(merged(furnished(), editCell), SHEET1);
+  const result = merged(furnished(), editCell);
+  const xml = partText(result, SHEET1);
   for (const {name, text} of topLevel(HEAD + TAIL))
     if (name !== 'sheetViews') assert.ok(xml.includes(text), text);
-  assert.match(xml, /edited/);
+  assert.equal(readXlsx(result).requireWorksheet('Data').getCell('C9').value, 'edited');
   assert.match(xml, /<sheetView [^>]*topLeftCell="B3"[^>]*zoomScale="70"/);
   assert.equal(xml.match(/<selection /g)?.length, 3);
   assert.equal(xml.match(/tabSelected="1"/g)?.length, 1);
@@ -775,4 +776,52 @@ test('a cell the editor clears of its fill does not take it back from its named 
   const cell = readXlsx(data).requireWorksheet('Data').getCell('A1');
   assert.equal(cell.fill, undefined);
   assert.ok(cell.border);
+});
+
+test('a text repeated in every cell is written once by a merge', () => {
+  const text = `a <long> text ${'x'.repeat(200_000)}`;
+  const workbook = new Workbook();
+  const sheet = workbook.addWorksheet('Data');
+  for (let row = 1; row <= 5000; row++) sheet.getCell(`A${row}`).value = text;
+  const original = writeXlsx(workbook, {useSharedStrings: true});
+  const edited = readXlsx(original);
+  editCell(edited);
+  const {data} = mergeXlsxEdits(original, original, writeXlsx(edited, {useSharedStrings: true}), {
+    sheets: [{name: 'Data', originalName: 'Data', baselineName: 'Data'}],
+  });
+  const strings = partText(data, 'xl/sharedStrings.xml');
+  assert.match(strings, /<sst [^>]*count="5001" uniqueCount="2"/);
+  assert.doesNotMatch(partText(data, SHEET1), /inlineStr/);
+  const cells = readXlsx(data).requireWorksheet('Data');
+  assert.equal(cells.getCell('A5000').value, text);
+  assert.equal(cells.getCell('C9').value, 'edited');
+});
+
+test('the readings of Japanese text stay with the text nobody edited', () => {
+  const reading =
+    '<rPh sb="0" eb="2"><t>カンジ</t></rPh><phoneticPr fontId="7" type="Hiragana" alignment="center"/>';
+  const workbook = new Workbook();
+  const sheet = workbook.addWorksheet('Data');
+  sheet.getCell('A1').value = '漢字';
+  sheet.getCell('A2').value = {richText: [{text: '漢', font: {bold: true}}, {text: '字'}]};
+  sheet.getCell('A3').value = '東京';
+  sheet.getCell('A4').value = 'plain';
+  const original = patchParts(writeXlsx(workbook, {useSharedStrings: true}), {
+    'xl/sharedStrings.xml': (xml) =>
+      xml.replace(/<si>(.*?)<\/si>/g, (entry, inner: string) =>
+        inner.includes('plain') ? entry : `<si>${inner}${reading}</si>`,
+      ),
+  });
+  const strings = partText(
+    merged(original, (editor) => {
+      editor.requireWorksheet('Data').getCell('A3').value = '京都';
+    }),
+    'xl/sharedStrings.xml',
+  );
+  const kept = reading.replace('fontId="7"', 'fontId="0"');
+  assert.ok(strings.includes(`<si><t>漢字</t>${kept}</si>`), strings);
+  assert.match(strings, /<si><r><rPr>.*<t>字<\/t><\/r><rPh sb="0" eb="2">/);
+  assert.ok(strings.includes('<si><t>京都</t></si>'));
+  assert.ok(strings.includes('<si><t>plain</t></si>'));
+  assert.equal(strings.match(/<rPh /g)?.length, 2);
 });
