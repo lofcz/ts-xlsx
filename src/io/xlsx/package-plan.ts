@@ -6,6 +6,7 @@ import type {CommentThread} from '../../core/comment-thread.ts';
 import type {WorkbookImage} from '../../core/image.ts';
 import {INTERNAL} from '../../core/internal.ts';
 import type {PivotTable} from '../../core/pivot-table.ts';
+import type {PreservedLegacyDrawing} from '../../core/preserved.ts';
 import type {Table} from '../../core/table.ts';
 import type {Workbook} from '../../core/workbook.ts';
 import type {Worksheet} from '../../core/worksheet.ts';
@@ -24,6 +25,7 @@ import {
   vmlDrawingPart,
 } from './part-names.ts';
 import {splicePreservedPart} from './preserved-splices.ts';
+import type {TableMarkup} from './source-markup.ts';
 import {applyThemeOverrides} from './theme-xml.ts';
 
 /** One relationship a generated `.rels` part declares, its target already relative to the owner. */
@@ -109,7 +111,10 @@ export interface PivotPlan {
 export interface CommentPlan {
   readonly number: number;
   readonly comments: readonly CommentCell[];
-  readonly vmlRelId: string;
+  /** Absent when the boxes are drawn in the VML part the sheet kept, which carries its own id. */
+  readonly vmlRelId: string | undefined;
+  /** The part as the source had it, for a merge that left its notes alone. */
+  readonly source?: string | undefined;
 }
 
 // A sheet's threaded conversations paired with the part number naming its
@@ -162,7 +167,7 @@ export interface PreservedPartPlan {
 // sheet XML.
 export interface ResolvedPreservedReference {
   readonly sourceRelationshipId?: string;
-  readonly element: 'drawing' | 'legacyDrawingHF' | undefined;
+  readonly element: 'drawing' | 'legacyDrawing' | 'legacyDrawingHF' | undefined;
   readonly relType: string;
   readonly entryPath: string;
 }
@@ -207,6 +212,8 @@ export interface PreservedPlan {
    * whether to *also* generate its default theme body, which would otherwise clobber the preserved one.
    */
   readonly themeEmitted: boolean;
+  /** Where a captured part is written, for the parts that name one outside the references above. */
+  readonly pathOf: (sourcePath: string) => string;
 }
 
 // A sheet's drawing part: its workbook-global number, the sheet-local relationship id linking the
@@ -324,6 +331,12 @@ export function planMedia(workbook: Workbook, sheets: readonly Worksheet[]): Med
  */
 export type PicturesJoiningDrawing = (ledger: RelationshipLedger) => readonly DrawingImage[];
 
+/** A VML part a sheet keeps, and what makes of its text the one written: its notes' boxes redrawn. */
+export interface KeptLegacyDrawing {
+  readonly reference: PreservedLegacyDrawing;
+  readonly redraw: (vml: string) => string;
+}
+
 // Resolve every sheet's verbatim-preserved worksheet references (a vector-shape drawing, a
 // header/footer image) into the parts to emit and the per-sheet reference data that wires them. Each
 // reference's captured part closure is re-numbered onto collision-proof `preservedP{n}` paths, so
@@ -338,6 +351,8 @@ export function planPreservedParts(
   generatedMediaCount: number,
   generatedPivotCount: number,
   pictures: ReadonlyMap<string, PicturesJoiningDrawing>,
+  legacyDrawings: ReadonlyMap<Worksheet, KeptLegacyDrawing>,
+  tables: readonly TableMarkup[],
 ): PreservedPlan {
   const sheets = workbook.worksheets;
   // Every kind the writer generates of its own is re-numbered past the generated ones, so a preserved
@@ -372,6 +387,8 @@ export function planPreservedParts(
   if (theme !== undefined) remap.set(theme.entryPath, THEME_PART_PATH);
   const allReferences = [
     ...sheets.flatMap((sheet) => sheet.preservedReferences),
+    ...[...legacyDrawings.values()].map((kept) => kept.reference),
+    ...tables.flatMap((table) => table.relationships),
     ...workbook.preservedReferences,
     ...workbook.preservedRootReferences,
     ...(theme === undefined ? [] : [theme]),
@@ -382,6 +399,9 @@ export function planPreservedParts(
     }
   }
   const emitted = new Map<string, PreservedPartPlan>();
+  const redrawn = new Map(
+    [...legacyDrawings.values()].map((kept) => [kept.reference.entryPath, kept.redraw]),
+  );
   const splices = workbook[INTERNAL].splices();
   for (const reference of allReferences) {
     for (const part of reference.parts) {
@@ -393,6 +413,8 @@ export function planPreservedParts(
         if (rel.external) {
           return [{id: rel.id, type: rel.type, target: rel.targetPath, external: true}];
         }
+        if (rel.targetPath.startsWith('#'))
+          return [{id: rel.id, type: rel.type, target: rel.targetPath}];
         const target = remap.get(rel.targetPath);
         return target === undefined
           ? []
@@ -419,6 +441,9 @@ export function planPreservedParts(
         bytes = new TextEncoder().encode(mergePictures(new TextDecoder().decode(bytes), images));
         relationships = [...rels, ...ledger.relationships];
       }
+      const redraw = redrawn.get(part.path);
+      if (redraw !== undefined)
+        bytes = new TextEncoder().encode(redraw(new TextDecoder().decode(bytes)));
       emitted.set(newPath, {
         path: newPath,
         bytes,
@@ -429,16 +454,28 @@ export function planPreservedParts(
     }
   }
 
-  const perSheet = sheets.map((sheet): ResolvedPreservedReference[] =>
-    sheet.preservedReferences.map((reference) => ({
-      ...(reference.sourceRelationshipId
-        ? {sourceRelationshipId: reference.sourceRelationshipId}
-        : {}),
-      element: reference.element,
-      relType: reference.relType,
-      entryPath: resolveRemapped(remap, reference.entryPath),
-    })),
-  );
+  const perSheet = sheets.map((sheet): ResolvedPreservedReference[] => {
+    const legacy = legacyDrawings.get(sheet)?.reference;
+    return [
+      ...sheet.preservedReferences.map((reference) => ({
+        ...(reference.sourceRelationshipId
+          ? {sourceRelationshipId: reference.sourceRelationshipId}
+          : {}),
+        element: reference.element,
+        relType: reference.relType,
+        entryPath: resolveRemapped(remap, reference.entryPath),
+      })),
+      ...(legacy === undefined
+        ? []
+        : [
+            {
+              element: legacy.element,
+              relType: legacy.relType,
+              entryPath: resolveRemapped(remap, legacy.entryPath),
+            },
+          ]),
+    ];
+  });
 
   const workbookRefs = workbook.preservedReferences.map(
     (reference): PreservedWorkbookReferencePlan => ({
@@ -462,6 +499,7 @@ export function planPreservedParts(
     root: rootRefs,
     parts: [...emitted.values()],
     themeEmitted: theme !== undefined,
+    pathOf: (path) => resolveRemapped(remap, path),
   };
 }
 

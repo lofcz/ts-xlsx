@@ -58,6 +58,12 @@ export class CellStyleResolver {
     return xfStyles[index < 0 ? 0 : index];
   }
 
+  /** The format of a column of its own, which a cell that states another is read against. */
+  columnFormat(col: number, xfStyles: ReadonlyArray<XfStyle>): XfStyle | undefined {
+    const index = this.#columnStyle.get(col);
+    return index === undefined ? undefined : xfStyles[index];
+  }
+
   /** Whether the cell, its row or its column declares a format, rather than the cell falling to xf 0. */
   declaresFormat(col: number, cellStyleIndex: number): boolean {
     return this.#indexFor(col, cellStyleIndex) >= 0;

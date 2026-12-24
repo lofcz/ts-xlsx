@@ -48,7 +48,9 @@ import {
   worksheetPart,
 } from './part-names.ts';
 import {restoreWorkbookXml} from './preserved-workbook-xml.ts';
+import {extensionRelationshipIds} from './preserved-xml.ts';
 import {NS} from './relationships.ts';
+import {applyBookViews, type PackageMarkupEdit} from './source-markup.ts';
 import {x14Ext} from './x14-ext.ts';
 
 const CT = {
@@ -279,6 +281,7 @@ export function workbookXml(
   workbook: Workbook,
   plan: WorkbookRelPlan,
   pivots: readonly PivotPlan[],
+  markup?: PackageMarkupEdit,
 ): string {
   const preservedRels = plan.preservedWorkbookRels;
   const sheets = workbook.worksheets;
@@ -295,10 +298,19 @@ export function workbookXml(
         sheet.state === 'visible'
           ? ''
           : ` state="${checkedToken(sheet.state, isVisibility, 'sheet visibility')}"`;
-      return `<sheet name="${escapeAttr(sheet.name)}" sheetId="${sheet.id}"${state} r:id="${relId}"/>`;
+      return `<sheet name="${escapeAttr(sheet.name)}" sheetId="${markup?.sheetIds.get(sheet) ?? sheet.id}"${state} r:id="${relId}"/>`;
     })
     .join('');
-  return restoreWorkbookXml(
+  const renumbered = new Map(
+    preservedRels.flatMap((ref, index): [string, string][] => {
+      const id = workbook.preservedReferences[index]?.sourceRelationshipId;
+      return id ? [[id, ref.relId]] : [];
+    }),
+  );
+  const registered = new Set(
+    [...extensionRelationshipIds(workbook[INTERNAL].preservedXml)].map((id) => renumbered.get(id)),
+  );
+  const xml = restoreWorkbookXml(
     XML_DECLARATION +
       `<workbook xmlns="${NS.main}" xmlns:r="${NS.docRels}">` +
       workbookPrXml(workbook) +
@@ -309,16 +321,14 @@ export function workbookXml(
       definedNamesXml(workbook) +
       calcPrXml(workbook) +
       pivotCachesXml(preservedRels, pivots) +
-      workbookExtLstXml(preservedRels) +
+      workbookExtLstXml(preservedRels, registered) +
       '</workbook>',
     workbook[INTERNAL].preservedXml,
-    new Map(
-      preservedRels.flatMap((ref, index) => {
-        const id = workbook.preservedReferences[index]?.sourceRelationshipId;
-        return id ? [[id, ref.relId]] : [];
-      }),
-    ),
+    renumbered,
   );
+  return markup?.bookViews === undefined
+    ? xml
+    : applyBookViews(xml, markup.bookViews, sheets.length);
 }
 
 // `<workbookPr>` opens CT_Workbook's optional content (it precedes `<workbookProtection>`), and
@@ -375,8 +385,16 @@ function externalReferencesXml(preservedRels: readonly PreservedWorkbookRel[]): 
 // to the relationship reaching its cache part. Slicer caches (unlike pivot caches, which register in
 // `<pivotCaches>`) live only in this extension block, so re-emitting it is what lets Excel rediscover
 // the slicers. `<extLst>` is the final child of CT_Workbook. '' when no slicer cache was preserved.
-function workbookExtLstXml(preservedRels: readonly PreservedWorkbookRel[]): string {
-  const caches = preservedRels.filter((ref) => isRelType(ref.relType, 'slicerCache'));
+//
+// The caches of a table's slicers are registered in an extension of their own, which is preserved with the
+// rest of the list, so `registered` names the ones not to register a second time here.
+function workbookExtLstXml(
+  preservedRels: readonly PreservedWorkbookRel[],
+  registered: ReadonlySet<string | undefined>,
+): string {
+  const caches = preservedRels.filter(
+    (ref) => isRelType(ref.relType, 'slicerCache') && !registered.has(ref.relId),
+  );
   if (caches.length === 0) return '';
   const entries = caches.map((ref) => `<x14:slicerCache r:id="${ref.relId}"/>`).join('');
   return `<extLst>${x14Ext(SLICER_CACHES_EXT_URI, `<x14:slicerCaches>${entries}</x14:slicerCaches>`)}</extLst>`;
@@ -474,6 +492,15 @@ function localSheetId(sheets: readonly Worksheet[], name: string, scope: string)
 
 function definedNamesXml(workbook: Workbook): string {
   const sheets = workbook.worksheets;
+  // One set of names per scope: a workbook may define tens of thousands, and each formula is read against
+  // all the names its own scope sees.
+  const namesByScope = new Map<string | undefined, ReadonlySet<string>>();
+  const namesSeenFrom = (scope: string | undefined): ReadonlySet<string> => {
+    const key = scope?.toLowerCase();
+    const known = namesByScope.get(key) ?? formulaNamesInScope(workbook.definedNames, scope);
+    namesByScope.set(key, known);
+    return known;
+  };
   const userEntries = workbook.definedNames.map((name) => {
     const scopeAttr =
       name.scope === undefined
@@ -483,7 +510,7 @@ function definedNamesXml(workbook: Workbook): string {
     const hiddenAttr = name.hidden ? ' hidden="1"' : '';
     return (
       `<definedName name="${escapeAttr(name.name)}"${scopeAttr}${commentAttr}${hiddenAttr}>` +
-      `${escapeText(mangleFormula(name.refersTo, formulaNamesInScope(workbook.definedNames, name.scope)))}</definedName>`
+      `${escapeText(mangleFormula(name.refersTo, namesSeenFrom(name.scope)))}</definedName>`
     );
   });
   // Every sheet-level autofilter contributes the hidden, sheet-scoped `_FilterDatabase` built-in that

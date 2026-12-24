@@ -952,6 +952,10 @@ export class Workbook {
     restoreMruColors: (fragments) => {
       this.#styles.restoreMruColors(fragments);
     },
+    styleExtensions: () => this.#styles.extensions,
+    restoreStyleExtensions: (fragments) => {
+      this.#styles.restoreExtensions(fragments);
+    },
     restoreTableStyles: (table) => {
       this.#styles.restoreTableStyles(table);
     },
@@ -1028,6 +1032,11 @@ export interface WorkbookInternals {
    * styles survive.
    */
   restoreTableStyles(table: TableStyleTable): void;
+
+  /** The `<extLst>` entries of the styles part, which hold the slicer and timeline styles. */
+  styleExtensions(): readonly string[];
+  /** Reinstate those entries as a file spelled them. */
+  restoreStyleExtensions(fragments: readonly string[]): void;
 
   /**
    * Reinstate the theme part read from a file: opaque preserved XML plus the closure of parts it

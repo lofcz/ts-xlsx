@@ -94,8 +94,12 @@ export function isDefaultFormat(format: CellFormat): boolean {
 
 // Serialise one `<xf>`. A cellXfs entry passes its named-style link as `xfId`; a cellStyleXfs entry
 // (the base a cell links *to*) passes `null` so the attribute is omitted, since it nests no further.
-export function xfXml(format: CellFormat, xfId: number | null): string {
-  const applyNumberFormat = format.numFmtId !== 0 ? ' applyNumberFormat="1"' : '';
+//
+// `named` is the entry the link names. General in a style with a format of its own is a choice, which the
+// flag states for a consumer that would otherwise take the style's.
+export function xfXml(format: CellFormat, xfId: number | null, named?: CellFormat): string {
+  const formatted = format.numFmtId !== 0 || (named !== undefined && named.numFmtId !== 0);
+  const applyNumberFormat = formatted ? ' applyNumberFormat="1"' : '';
   const applyFont = format.fontId !== 0 ? ' applyFont="1"' : '';
   const applyFill = format.fillId !== 0 ? ' applyFill="1"' : '';
   const applyBorder = format.borderId !== 0 ? ' applyBorder="1"' : '';

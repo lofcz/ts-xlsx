@@ -6,7 +6,7 @@
 // through the value model so the cell's `type` is always consistent with what it holds.
 
 import {assertColumnInBounds, assertRowInBounds, encodeAddress} from './address.ts';
-import {NAMED_STYLE_ID} from './internal.ts';
+import {COLUMN_FORMAT, NAMED_STYLE_ID} from './internal.ts';
 import {
   type Alignment,
   assignContentFacets,
@@ -49,6 +49,7 @@ export class Cell {
   #protection: Protection | undefined;
   #quotePrefix: boolean | undefined;
   #namedStyleId: number | undefined;
+  #columnFormat: Readonly<CellStyle> | undefined;
   #note: string | undefined;
 
   /** @throws RangeError unless both axes are integers within Excel's grid. */
@@ -248,6 +249,15 @@ export class Cell {
 
   set [NAMED_STYLE_ID](namedStyleId: number | undefined) {
     this.#namedStyleId = namedStyleId;
+  }
+
+  /** The format of its column that this cell was read as doing without. See {@link COLUMN_FORMAT}. */
+  get [COLUMN_FORMAT](): Readonly<CellStyle> | undefined {
+    return this.#columnFormat;
+  }
+
+  set [COLUMN_FORMAT](format: Readonly<CellStyle> | undefined) {
+    this.#columnFormat = format;
   }
 
   /**

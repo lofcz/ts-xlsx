@@ -291,6 +291,10 @@ export function capturePartClosure(
           rels.push({id: rel.id, type: rel.type, targetPath: rel.target, external: true});
           continue;
         }
+        if (rel.target.startsWith('#')) {
+          rels.push({id: rel.id, type: rel.type, targetPath: rel.target});
+          continue;
+        }
         const targetPath = resolveRelativePart(path, rel.target);
         rels.push({id: rel.id, type: rel.type, targetPath});
         queue.push(targetPath);

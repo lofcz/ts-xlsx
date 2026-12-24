@@ -324,11 +324,12 @@ export class CellAccumulator {
     sheet: Worksheet,
     sharedStrings: readonly SharedString[],
     style: XfStyle | undefined,
+    column: XfStyle | undefined,
   ): void {
     if (this.#ref === '') return;
     const value = this.#resolveValue(sharedStrings, style);
     const cell = sheet.getCell(this.#ref);
-    applyXfToCell(cell, style);
+    applyXfToCell(cell, style, column);
     cell.value = value;
   }
 
@@ -365,8 +366,12 @@ export class CellAccumulator {
           this.#col - master.col,
           this.#row - master.row,
         );
+        // Excel leaves a group's formula on whichever cell of it still has one, so a cell can use a
+        // formula that sits right of it or below. The model's group starts at its master, and such a cell
+        // is no less right with the formula to itself.
+        const reachable = this.#col >= master.col && this.#row >= master.row;
         return {
-          sharedFormula: encodeAddress(master.col, master.row),
+          ...(reachable ? {sharedFormula: encodeAddress(master.col, master.row)} : {}),
           formula: unmangleFunctions(translated, this.#definedNames),
           // A clone's cached result honours the cell's date format the same way a plain formula's does.
           ...this.#cachedResult(style),

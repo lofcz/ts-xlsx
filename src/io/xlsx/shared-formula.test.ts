@@ -4,7 +4,8 @@ import {test} from 'node:test';
 import type {Fill} from '../../core/style.ts';
 import {isSharedFormulaValue, type SharedFormulaValue} from '../../core/value.ts';
 import {Workbook} from '../../core/workbook.ts';
-import {roundtrip, sheetXml} from './package.test-support.ts';
+import {patchParts, roundtrip, SHEET1, sheetXml} from './package.test-support.ts';
+import {readXlsx} from './read.ts';
 import {writeXlsx} from './write.ts';
 
 // A master formula filled down a column: B1 is the master, B2/B3 are clones referencing it.
@@ -163,4 +164,30 @@ test('a styled shared-formula clone keeps its fill and font on read, not just it
   // A solid fill reads back with the default indexed bgColor the writer emits alongside it.
   assert.deepEqual(b2.fill, {...red, bgColor: {indexed: 64}}, 'the clone keeps its fill');
   assert.deepEqual(b2.font, {bold: true}, 'the clone keeps its font');
+});
+
+test('a cell above or left of the formula it shares holds the formula itself', () => {
+  // Excel leaves a group's formula on whichever of its cells still has one: here on C2, in the middle of
+  // B1:D3, as an edit of the cells before it leaves it.
+  const original = patchParts(
+    writeXlsx(
+      (() => {
+        const wb = new Workbook();
+        const sheet = wb.addWorksheet('S');
+        for (const ref of ['C2', 'B3', 'D3']) sheet.getCell(ref).value = {formula: 'X9', result: 1};
+        return wb;
+      })(),
+    ),
+    {
+      [SHEET1]: (xml) =>
+        xml
+          .replace('<c r="C2"><f>X9</f>', '<c r="C2"><f t="shared" ref="B1:D3" si="0">C$1*$A2</f>')
+          .replaceAll('<f>X9</f>', '<f t="shared" si="0"/>'),
+    },
+  );
+  const wb = readXlsx(original);
+  assert.deepEqual(wb.getWorksheet('S')?.getCell('B3').value, {formula: 'B$1*$A3', result: 1});
+  assert.equal(sharedOf(wb, 'D3').sharedFormula, 'C2');
+  const back = roundtrip(wb).getWorksheet('S');
+  assert.deepEqual(back?.getCell('B3').value, {formula: 'B$1*$A3', result: 1});
 });

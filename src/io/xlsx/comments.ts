@@ -196,14 +196,17 @@ const FIRST_SHAPE_ID = 1025;
  * owner; Excel refines them on open, so the values are a sensible starting geometry rather than a
  * pixel-exact layout. A thread's fallback shape is `ObjectType="Note"` like any other: Excel draws the
  * threaded-comment card itself and only needs the shape to exist. */
-export function vmlDrawingXml(comments: readonly CommentCell[]): string {
+export function vmlDrawingXml(
+  comments: readonly CommentCell[],
+  firstShapeId = FIRST_SHAPE_ID,
+): string {
   const shapes = comments
     .map((comment, i) => {
       const row0 = comment.row - 1;
       const col0 = comment.col - 1;
       const anchor = `${col0 + 1}, 15, ${row0}, 2, ${col0 + 3}, 15, ${row0 + 4}, 4`;
       return (
-        `<v:shape id="_x0000_s${FIRST_SHAPE_ID + i}" type="#_x0000_t202" ` +
+        `<v:shape id="_x0000_s${firstShapeId + i}" type="#_x0000_t202" ` +
         'style="position:absolute;margin-left:59.25pt;margin-top:1.5pt;width:108pt;height:59.25pt;' +
         `z-index:${i + 1};visibility:hidden" fillcolor="#ffffe1" o:insetmode="auto">` +
         '<v:fill color2="#ffffe1"/><v:shadow on="t" color="black" obscured="t"/>' +

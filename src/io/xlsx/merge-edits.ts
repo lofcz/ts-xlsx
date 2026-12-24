@@ -1,15 +1,26 @@
 import type {WorksheetChart} from '../../core/chart.ts';
-import {INTERNAL} from '../../core/internal.ts';
+import {COLUMN_FORMAT, INTERNAL} from '../../core/internal.ts';
 import {modelEqual, patchKeyed, patchModel} from '../../core/model-patch.ts';
+import {pickStyleFacets} from '../../core/style.ts';
 import {isFormulaValue, isSharedFormulaValue} from '../../core/value.ts';
 import type {Workbook} from '../../core/workbook.ts';
 import type {Worksheet} from '../../core/worksheet.ts';
 import {AuthoringError} from '../../errors.ts';
 import {mergeXml} from '../../xml/xml-merge.ts';
 import {xmlChildren, xmlSerialize, xmlTree} from '../../xml/xml-tree.ts';
+import {lacksFacetOf} from '../style/xf-style.ts';
 import {mergeDrawingPictures} from './merge-pictures.ts';
-import {readXlsx} from './read.ts';
-import {writeXlsx} from './write.ts';
+import {readPackage} from './read.ts';
+import {
+  type KeptMarkup,
+  mergeBookViews,
+  mergeSheetMarkup,
+  newSheetMarkup,
+  type PackageMarkup,
+  packageMarkup,
+  type SheetMarkupEdit,
+} from './source-markup.ts';
+import {writePackage} from './write.ts';
 
 export interface FidelityDiagnostic {
   readonly code:
@@ -62,10 +73,12 @@ function mergeCharts(source: Worksheet, baseline: Worksheet, edited: Worksheet):
     if (original && available.delete(original)) matched.set(previous, original);
   }
   const used = new Set<WorksheetChart>();
-  const result = after.map((next) => {
+  const result = after.flatMap((next): WorksheetChart[] => {
     const previous = before.find((item) => !used.has(item) && identity(item) === identity(next));
     if (previous) used.add(previous);
     const original = previous && matched.get(previous);
+    // A chart of a kind only the editor reads is still in the source's drawing, as it was.
+    if (previous && !original && modelEqual(previous, next)) return [];
     if (original?.kind === 'chart' && previous?.kind === 'chart' && next.kind === 'chart') {
       const editedXml =
         original.source && previous.source && next.source
@@ -77,20 +90,31 @@ function mergeCharts(source: Worksheet, baseline: Worksheet, edited: Worksheet):
               ),
             )
           : undefined;
-      return {
-        ...original,
-        ...(original.source && editedXml ? {source: {...original.source, editedXml}} : {}),
-        options: patchModel(original.options, previous.options, next.options) ?? next.options,
-        anchor: patchModel(original.anchor, previous.anchor, next.anchor) ?? next.anchor,
-      };
+      return [
+        {
+          ...original,
+          ...(original.source && editedXml ? {source: {...original.source, editedXml}} : {}),
+          options: patchModel(original.options, previous.options, next.options) ?? next.options,
+          anchor: patchModel(original.anchor, previous.anchor, next.anchor) ?? next.anchor,
+        },
+      ];
     }
-    return next.kind === 'chart'
-      ? {kind: 'chart' as const, options: next.options, anchor: next.anchor}
-      : next;
+    return [
+      next.kind === 'chart'
+        ? {kind: 'chart' as const, options: next.options, anchor: next.anchor}
+        : next,
+    ];
   });
   // Objects the editor never exposed are still owned by the source workbook.
   result.push(...available);
   return result;
+}
+
+function notesOf(sheet: Worksheet): unknown {
+  const notes: [string, string][] = [];
+  for (const {cells} of sheet.rows())
+    for (const cell of cells) if (cell.note !== undefined) notes.push([cell.address, cell.note]);
+  return {notes, threads: sheet.commentThreads};
 }
 
 function cellImages(workbook: Workbook, sheet: Worksheet): unknown {
@@ -105,7 +129,7 @@ function mergeSheet(
   before: Workbook,
   after: Workbook,
   diagnostics: FidelityDiagnostic[],
-): void {
+): KeptMarkup {
   if (
     (baseline.rowCount !== edited.rowCount || baseline.columnCount !== edited.columnCount) &&
     (source.preservedReferences.length ||
@@ -162,6 +186,18 @@ function mergeSheet(
   const columns = patchKeyed(current.columns, previous.columns, next.columns, (col) =>
     String(col.index),
   );
+  // A cell the editor wrote states its format whole, as every cell in a file does, so what it does without is
+  // not to come back from the column it lies in.
+  const columnFormats = new Map(current.columns.map((col) => [col.index, col.properties]));
+  for (const cell of cells) {
+    const format = columnFormats.get(cell.col);
+    if (
+      format &&
+      nextCells.has(`${cell.row}:${cell.col}`) &&
+      lacksFacetOf(cell, pickStyleFacets(format))
+    )
+      cell[COLUMN_FORMAT] = pickStyleFacets(format);
+  }
   const merged = patchModel(current, previous, next) ?? next;
   const charts = mergeCharts(source, baseline, edited);
   const shapeNodes = (xml: string) => {
@@ -234,10 +270,26 @@ function mergeSheet(
   )
     ? current.conditionalFormattings
     : remapStyles(next.conditionalFormattings);
-  const tables = modelEqual(previous.tables, next.tables)
-    ? current.tables
-    : remapStyles(next.tables);
+  // Tables by name, each on its own: the source's where the editor left one alone or never showed it.
+  const tableKey = (table: {readonly name: string}): string => table.name.toLowerCase();
+  const previousTables = new Map(previous.tables.map((table) => [tableKey(table), table])),
+    nextTables = new Map(next.tables.map((table) => [tableKey(table), table]));
+  const keptTables = new Set(
+    current.tables
+      .map(tableKey)
+      .filter((key) => modelEqual(previousTables.get(key), nextTables.get(key))),
+  );
+  const tables = [
+    ...current.tables.filter((table) => keptTables.has(tableKey(table))),
+    ...next.tables.filter((table) => !keptTables.has(tableKey(table))).map(remapStyles),
+  ];
   source.model = {...merged, cells, rows, columns, charts, shapes, conditionalFormattings, tables};
+  // A chart sheet has one chart. One the source holds in a kind the model does not read gives way to the
+  // editor's, which cannot be put beside it.
+  if (source.kind === 'chartsheet' && charts.length > 0 && current.charts.length === 0)
+    source[INTERNAL].replacePreservedReferences(
+      source.preservedReferences.filter((ref) => ref.element !== 'drawing'),
+    );
   if (!modelEqual(baseline.commentThreads, edited.commentThreads))
     source[INTERNAL].restoreCommentThreads(edited.commentThreads);
   if (!modelEqual(cellImages(before, baseline), cellImages(after, edited))) {
@@ -268,6 +320,31 @@ function mergeSheet(
       message:
         'Picture edits replaced picture anchors the editor did not fully expose; charts and shapes were retained.',
     });
+  const editedRows = new Set<number>();
+  for (const key of new Set([...previousCells.keys(), ...nextCells.keys()]))
+    if (!modelEqual(previousCells.get(key), nextCells.get(key)))
+      editedRows.add(Number(key.slice(0, key.indexOf(':'))));
+  const sameGrid = baseline.rowCount === edited.rowCount;
+  return {
+    comments: modelEqual(notesOf(baseline), notesOf(edited)),
+    row: (number) => (!sameGrid ? 'moved' : editedRows.has(number) ? 'edited' : 'same'),
+    table: (name) => keptTables.has(name),
+  };
+}
+
+// Slicers and timelines know a sheet by its id, so the source's sheets keep theirs and a new one is numbered
+// past them.
+function sheetIdsOf(sheets: readonly Worksheet[], source: PackageMarkup): Map<Worksheet, number> {
+  let next = Math.max(0, ...source.sheetIds.values()) + 1;
+  const ids = new Map<Worksheet, number>(),
+    taken = new Set<number>();
+  for (const sheet of sheets) {
+    const own = source.sheetIds.get(sheet);
+    const id = own === undefined || taken.has(own) ? next++ : own;
+    taken.add(id);
+    ids.set(sheet, id);
+  }
+  return ids;
 }
 
 /**
@@ -285,9 +362,13 @@ export function mergeXlsxEdits(
     options.maxUncompressedBytes === undefined
       ? {}
       : {maxUncompressedBytes: options.maxUncompressedBytes};
-  const original = readXlsx(originalBytes, readOptions),
-    before = readXlsx(baselineBytes, readOptions),
-    after = readXlsx(editedBytes, readOptions);
+  const originalMarkup = packageMarkup(true),
+    beforeMarkup = packageMarkup(),
+    afterMarkup = packageMarkup();
+  const original = readPackage(originalBytes, {...readOptions, markup: originalMarkup}),
+    before = readPackage(baselineBytes, {...readOptions, markup: beforeMarkup}),
+    after = readPackage(editedBytes, {...readOptions, markup: afterMarkup});
+  const markup = new Map<Worksheet, SheetMarkupEdit>();
   const diagnostics: FidelityDiagnostic[] = [],
     ordered: Worksheet[] = [],
     names = new Set<string>();
@@ -303,13 +384,23 @@ export function mergeXlsxEdits(
     let source = mapping.originalName ? sources.get(mapping.originalName.toLowerCase()) : undefined;
     if (source && ordered.includes(source))
       throw new AuthoringError('an original sheet cannot be mapped twice');
-    if (source && baseline)
-      mergeSheet(source, baseline, edited, original, before, after, diagnostics);
-    else {
+    const editedMarkup = afterMarkup.sheets.get(edited);
+    if (source && baseline) {
+      const kept = mergeSheet(source, baseline, edited, original, before, after, diagnostics);
+      const own = originalMarkup.sheets.get(source);
+      if (own)
+        markup.set(
+          source,
+          mergeSheetMarkup(own, beforeMarkup.sheets.get(baseline), editedMarkup, kept),
+        );
+    } else {
       let temporary = `Imported ${original.worksheets.length + 1}`;
       while (original.getWorksheet(temporary)) temporary += 'x';
       source = original.addWorksheet(temporary);
       source.model = edited.model;
+      source[INTERNAL].preservedXml.push(...edited[INTERNAL].preservedXml);
+      source[INTERNAL].legacyDrawing = edited[INTERNAL].legacyDrawing;
+      if (editedMarkup) markup.set(source, newSheetMarkup(editedMarkup));
       original.importImages(source, after.exportImages(edited));
       source[INTERNAL].replacePreservedReferences(edited.preservedReferences);
       source[INTERNAL].restoreCharts(edited.charts);
@@ -376,7 +467,19 @@ export function mergeXlsxEdits(
     ),
   );
   const cacheDiagnostics: import('../../core/chart-cache.ts').ChartCacheDiagnostic[] = [];
-  const data = writeXlsx(original, {chartCacheDiagnostics: cacheDiagnostics});
+  const bookViews = mergeBookViews(
+    originalMarkup.bookViews,
+    beforeMarkup.bookViews,
+    afterMarkup.bookViews,
+  );
+  const data = writePackage(original, {
+    chartCacheDiagnostics: cacheDiagnostics,
+    markup: {
+      sheets: markup,
+      sheetIds: sheetIdsOf(ordered, originalMarkup),
+      ...(bookViews === undefined ? {} : {bookViews}),
+    },
+  });
   diagnostics.push(
     ...cacheDiagnostics.map((item) => ({
       code: 'chart-cache-retained' as const,

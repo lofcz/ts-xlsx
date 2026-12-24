@@ -30,6 +30,9 @@ import type {
 import {numFinite, numInteger} from '../../xml/xml-attrs.ts';
 import {
   closeEmptyElements,
+  directChildRange,
+  elementRange,
+  elementRanges,
   elementSubtrees,
   openElements,
   type SubtreeSelection,
@@ -45,6 +48,7 @@ import {
 import {
   NO_PRESERVED_STYLE_TABLES,
   numFmtCodeFor,
+  type DirectXf,
   type PreservedStyleTables,
   protectionFrom,
   resolveStyleTable,
@@ -59,7 +63,7 @@ import {applyFontChild, type FontDraft} from './font-xml.ts';
 // A mutable xf accumulator while an <xf> element streams in: its facet ids resolve on open, but
 // the <alignment>/<protection> children (when present) arrive before the element closes, so the
 // xf is held here and pushed on close rather than on open.
-type XfDraft = {-readonly [K in keyof XfStyle]?: XfStyle[K]};
+type XfDraft = {-readonly [K in keyof DirectXf]?: DirectXf[K]};
 
 // A mutable border accumulator while a <border> element's edges stream in; frozen into a
 // Border on close. The five edges match Border's; a bare styleless edge is simply never set.
@@ -113,7 +117,7 @@ export function parseStyleTable(xml: string): StyleTable {
   let fonts: ReadonlyArray<Font | undefined> = [];
   let borders: ReadonlyArray<Border | undefined> = [];
   let numFmtCodes: ReadonlyMap<number, string> = new Map();
-  const xfStyles: XfStyle[] = [];
+  const xfStyles: DirectXf[] = [];
   // The named-style layer: <cellStyleXfs> holds the base formats a cell's xfId links to; <cellStyles>
   // labels them by name/builtinId. Parsed in parallel with cellXfs, then zipped and merged below.
   const namedXfs: XfStyle[] = [];
@@ -165,15 +169,20 @@ export function parseStyleTable(xml: string): StyleTable {
   // model, so one pass cannot do both without the event stream carrying offsets it does not carry.
   // ADR-0004 records that seam and what it would cost to close.
   const {fragments, attributes} = elementSubtrees(xml, PRESERVED_SUBTREES);
+  const {dxfs, namespaces} = differentialStyles(xml, fragments.get('dxfs') ?? []);
+  const extensions = styleExtensions(xml);
   const preserved: PreservedStyleTables = {
-    dxfs: fragments.get('dxfs') ?? [],
+    dxfs,
     indexedColors: fragments.get('indexedColors') ?? [],
     mruColors: fragments.get('mruColors') ?? [],
     tableStyles: buildTableStyleTable(
       xml,
       fragments.get('tableStyles') ?? [],
       attributes.get('tableStyles'),
+      [...extensions, ...dxfs],
+      namespaces,
     ),
+    extensions,
   };
   return {
     ...resolveStyleTable({directXfs: xfStyles, namedXfs, labels: cellStyleNames, fonts}),
@@ -379,8 +388,8 @@ function parseXfTable(
   events: Iterator<XmlEvent>,
   container: 'cellXfs' | 'cellStyleXfs',
   deps: XfDeps,
-): XfStyle[] {
-  const xfs: XfStyle[] = [];
+): DirectXf[] {
+  const xfs: DirectXf[] = [];
   const captureXfId = container === 'cellXfs';
   // The xf being read; held from open to close so its <alignment>/<protection> children can attach
   // before it is committed. null outside an <xf>.
@@ -435,7 +444,17 @@ function resolveXf(attrs: XmlAttributes, deps: XfDeps, captureXfId: boolean): Xf
   // default (0), so an ordinary cell carries no spurious named-style link.
   if (captureXfId) {
     const xfId = numInteger(attrs.xfId, 1);
-    if (xfId !== undefined) draft.xfId = xfId;
+    if (xfId !== undefined) {
+      draft.xfId = xfId;
+      // General is format 0, and an entry that states it has it, whatever its style says. Entry 0 of the
+      // fills and borders is what a producer writes for a facet it leaves to the style as well, so those
+      // count as stated when the entry says it applies them.
+      const plain: NonNullable<XfDraft['plain']>[number][] = [];
+      if (numInteger(attrs.numFmtId) === 0) plain.push('numFmt');
+      if (numInteger(attrs.fillId) === 0 && boolStrict(attrs.applyFill)) plain.push('fill');
+      if (numInteger(attrs.borderId) === 0 && boolStrict(attrs.applyBorder)) plain.push('border');
+      if (plain.length > 0) draft.plain = plain;
+    }
   }
   return draft;
 }
@@ -573,6 +592,8 @@ function buildTableStyleTable(
   stylesXml: string,
   styles: readonly string[],
   containerAttrs: XmlAttributes | undefined,
+  others: readonly string[],
+  chosen: ReadonlyMap<string, string>,
 ): TableStyleTable {
   const table: {
     styles: TableStyleDefinition[];
@@ -586,7 +607,7 @@ function buildTableStyleTable(
   if (containerAttrs?.defaultPivotStyle !== undefined) {
     table.defaultPivotStyle = containerAttrs.defaultPivotStyle;
   }
-  const namespaces = fragmentNamespaces(stylesXml, styles);
+  const namespaces = fragmentNamespaces(stylesXml, [...styles, ...others], chosen);
   if (namespaces.length > 0) table.namespaces = namespaces;
   return table;
 }
@@ -597,6 +618,48 @@ function buildTableStyleTable(
 function tableStyleNameOf(fragment: string): string {
   for (const {attrs} of openElements(fragment, 'tableStyle')) return attrs.name ?? '';
   return '';
+}
+
+// The entries of `<dxfs>`, one for each index a rule can cite. A producer that offers an entry in two
+// forms wraps both in one `mc:AlternateContent`: that is one index. Its first form is kept, with the
+// prefixes the choice declares for it, which a consumer that does not know them may then ignore.
+function differentialStyles(
+  stylesXml: string,
+  all: readonly string[],
+): {readonly dxfs: readonly string[]; readonly namespaces: ReadonlyMap<string, string>} {
+  const namespaces = new Map<string, string>();
+  const list = directChildRange(stylesXml, 'styleSheet', 'dxfs');
+  if (list === undefined) return {dxfs: [], namespaces};
+  const source = stylesXml.slice(list.start, list.end);
+  let single = '',
+    from = 0;
+  for (const {start, end} of elementRanges(source, 'AlternateContent')) {
+    const alternatives = source.slice(start, end);
+    const choice =
+      elementRange(alternatives, ['AlternateContent', 'Choice']) ??
+      elementRange(alternatives, ['AlternateContent', 'Fallback']);
+    single +=
+      source.slice(from, start) +
+      (choice === undefined ? '' : alternatives.slice(choice.contentStart, choice.contentEnd));
+    from = end;
+    for (const [name, value] of Object.entries(choice?.attrs ?? {}))
+      if (name.startsWith('xmlns:')) namespaces.set(name.slice('xmlns:'.length), value);
+  }
+  if (from === 0) return {dxfs: all, namespaces};
+  const {fragments} = elementSubtrees(single + source.slice(from), new Map([['dxfs', 'dxf']]));
+  return {dxfs: fragments.get('dxfs') ?? [], namespaces};
+}
+
+// The entries of the part's own `<extLst>`, verbatim. Found as the root's child rather than by name alone:
+// a `<dxf>` or a `<font>` may carry an extension list of its own, and it comes first.
+function styleExtensions(stylesXml: string): string[] {
+  const list = directChildRange(stylesXml, 'styleSheet', 'extLst');
+  if (list === undefined) return [];
+  const capture = elementSubtrees(
+    stylesXml.slice(list.start, list.end),
+    new Map([['extLst', 'ext']]),
+  );
+  return [...(capture.fragments.get('extLst') ?? [])];
 }
 
 // The namespace declarations the verbatim `<tableStyle>` fragments depend on, resolved against the
@@ -611,10 +674,11 @@ function tableStyleNameOf(fragment: string): string {
 function fragmentNamespaces(
   stylesXml: string,
   fragments: readonly string[],
+  chosen: ReadonlyMap<string, string>,
 ): TableStyleNamespace[] {
   if (fragments.length === 0) return [];
-  const declared = new Map<string, string>();
-  const ignorable = new Set<string>();
+  const declared = new Map(chosen);
+  const ignorable = new Set(chosen.keys());
   for (const {attrs} of openElements(stylesXml, 'styleSheet')) {
     for (const [name, value] of Object.entries(attrs)) {
       if (name.startsWith('xmlns:')) declared.set(name.slice('xmlns:'.length), value);

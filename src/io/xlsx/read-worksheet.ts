@@ -205,6 +205,7 @@ export function worksheetPass(
       sheet,
       sharedStrings,
       styleResolution.styleFor(cell.col, cell.styleIndex, xfStyles),
+      styleResolution.columnFormat(cell.col, xfStyles),
     );
   };
 

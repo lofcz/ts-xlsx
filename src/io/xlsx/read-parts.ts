@@ -14,7 +14,9 @@ import type {PreservedPart, PreservedWorksheetReference} from '../../core/preser
 import {Workbook} from '../../core/workbook.ts';
 import type {Worksheet} from '../../core/worksheet.ts';
 import {isAnyRelType} from '../../rel-type.ts';
-import type {CollectingPass} from '../../xml/xml-read.ts';
+import {tokenSet} from '../../token-set.ts';
+import {numInteger} from '../../xml/xml-attrs.ts';
+import {type CollectingPass, elementRange} from '../../xml/xml-read.ts';
 import {localName} from '../../xml/xml-scan.ts';
 import {relAttr} from '../opc/namespaces.ts';
 import {extensionOf, resolveRelativePart} from '../opc/part-paths.ts';
@@ -27,8 +29,10 @@ import {
 } from '../opc/read-opc.ts';
 import {admitting} from '../read-policy/read-repair.ts';
 import {type ParsedImageAnchor, parseDrawing} from './images.ts';
+import {drawsControls} from './legacy-drawing.ts';
 import {type ParsedComment, parseComments} from './read-comments.ts';
 import {parsePivotTable} from './read-pivot.ts';
+import type {PackageMarkup, TableMarkup} from './source-markup.ts';
 import {transitionalPart} from './strict-parts.ts';
 import {parseTable} from './tables.ts';
 import {parseThemeSchemes} from './theme-xml.ts';
@@ -50,6 +54,8 @@ export interface PackageReadContext {
   readonly workbook: Workbook;
   readonly contentTypeOf: (path: string) => string;
   readonly imageIdByMediaPath: Map<string, number>;
+  /** Filled for an edit merge, and absent from every other read. */
+  readonly markup?: PackageMarkup | undefined;
 }
 
 // The closure of parts a preserved reference reaches, each translated out of ISO/IEC 29500 Strict as it
@@ -176,7 +182,8 @@ export function readSheetImages(
   // so none of its pictures are modeled here: modeling them would leave the sheet with images, which
   // suppresses that preservation and drops the rest. Leaving `sheet.images` empty routes the entire
   // drawing, pictures included, through byte-preservation, keeping every anchor faithful.
-  if (!fullyModeled) return;
+  // A merge keeps a drawing of pictures whole as well, for what a picture carries beyond the model.
+  if (!fullyModeled || context.markup?.keepDrawings === true) return;
   const drawingRels = readPartRelationships(drawingPath, partText);
 
   for (const anchor of anchors) {
@@ -221,11 +228,15 @@ function pictureOf(anchor: ParsedImageAnchor, drawingRels: PartRelationships): P
 export function readSheetBackground(
   context: PackageReadContext,
   sheetRels: PartRelationships,
+  referenceRelIds: WorksheetReferenceRelIds,
   sheet: Worksheet,
 ): void {
-  const mediaPath = sheetRels.targetPath('image');
-  if (mediaPath === undefined) return;
-  const id = internImage(context, mediaPath);
+  // Named by the element, not found by its type: the picture an embedded object or a control shows while
+  // it is not running is an image relationship of the sheet as well.
+  const relId = referenceRelIds.picture;
+  const record = relId === undefined ? undefined : sheetRels.byId(relId);
+  if (record === undefined || record.external) return;
+  const id = internImage(context, sheetRels.pathOf(record.target));
   if (id !== undefined) sheet.addBackgroundImage(id);
 }
 
@@ -276,12 +287,34 @@ export function readSheetPreservedReferences(
       capture(element, record.type, record.target, record.id);
   }
 
+  // The shapes behind the sheet's form controls and embedded objects, which share one VML part with the
+  // boxes of its notes. A merge keeps the part for the boxes too, where the notes stay as they are.
+  const legacyRelId = referenceRelIds.legacyDrawing;
+  const legacy = legacyRelId === undefined ? undefined : sheetRels.byId(legacyRelId);
+  if (legacy !== undefined && !legacy.external) {
+    const entryPath = sheetRels.pathOf(legacy.target);
+    const vml = context.pkg.partText(entryPath);
+    if (vml !== undefined && (context.markup !== undefined || drawsControls(vml))) {
+      const parts = capturePreservedClosure(context, entryPath);
+      if (parts !== undefined)
+        sheet[INTERNAL].legacyDrawing = {
+          element: 'legacyDrawing',
+          relType: legacy.type,
+          entryPath,
+          parts,
+        };
+    }
+  }
+
   // Relationship-wired references: a pivot table or slicer is reached through a sheet relationship
   // with no worksheet child pointing at it; Excel discovers it by scanning the sheet's rels. Preserve
   // each so the pivots/slicers a fill-and-save workflow does not touch are not dropped.
   for (const record of sheetRels.records) {
     if (record.external) continue;
-    if (isPreservedSheetRelType(record.type))
+    if (
+      isPreservedSheetRelType(record.type) ||
+      (isAnyRelType(record.type, 'image') && record.id !== referenceRelIds.picture)
+    )
       capture(undefined, record.type, record.target, record.id);
   }
 }
@@ -443,17 +476,24 @@ export function externalReferenceRegistrationsPass(): CollectingPass<ReadonlyMap
   };
 }
 
-/** The `r:id` each of the two element-wired references carries, or `undefined` where absent. */
-export type WorksheetReferenceRelIds = Readonly<
-  Partial<Record<'drawing' | 'legacyDrawingHF', string>>
->;
+type SheetReferenceElement = 'drawing' | 'legacyDrawing' | 'legacyDrawingHF' | 'picture';
+const isSheetReferenceElement = tokenSet<SheetReferenceElement>({
+  drawing: true,
+  legacyDrawing: true,
+  legacyDrawingHF: true,
+  picture: true,
+});
+
+/** The `r:id` each of the element-wired references carries, or `undefined` where absent. */
+export type WorksheetReferenceRelIds = Readonly<Partial<Record<SheetReferenceElement, string>>>;
 
 /**
- * A pass gathering the `r:id` of the first `<drawing>` and `<legacyDrawingHF>` in a worksheet.
+ * A pass gathering the `r:id` of a worksheet's first element of each kind that names a part.
  *
- * These two references live in the worksheet body rather than being distinguishable by relationship
- * Type, since a header/footer VML and a comment VML share the `vmlDrawing` type, so the specific
- * relationship is found by reading the element's own `r:id`.
+ * These references live in the worksheet body rather than being distinguishable by relationship Type,
+ * since a header/footer VML and a comment VML share the `vmlDrawing` type, and the background and the
+ * picture of an embedded object the `image` one, so the specific relationship is found by reading the
+ * element's own `r:id`.
  *
  * A pass rather than its own scan, because the sheet part is the largest in a package by a wide
  * margin and this ran a full extra scan of it, once or twice per sheet, for two attributes.
@@ -467,7 +507,7 @@ export function worksheetReferencePass(): CollectingPass<WorksheetReferenceRelId
     handlers: {
       onOpen(name, attrs, _selfClosing, scope) {
         const local = localName(name);
-        if (local !== 'drawing' && local !== 'legacyDrawingHF') return;
+        if (!isSheetReferenceElement(local)) return;
         // The FIRST one wins, matching what a scan returning on its first hit did.
         if (relIds[local] !== undefined) return;
         const relId = relAttr(scope, attrs, 'id');
@@ -503,6 +543,35 @@ export function readSheetTables(
     }
   }
   dropMergesInsideTables(sheet);
+}
+
+/** Each table part of a sheet whole, by its table's name in lower case, for a merge that leaves it alone. */
+export function readTableMarkup(
+  context: PackageReadContext,
+  sheetRels: PartRelationships,
+): Map<string, TableMarkup> {
+  const {partText} = context.pkg;
+  const tables = new Map<string, TableMarkup>();
+  for (const path of sheetRels.targetPaths('table')) {
+    const part = capturePreservedClosure(context, path)?.find((item) => item.path === path);
+    if (part === undefined) continue;
+    const xml = new TextDecoder().decode(part.bytes);
+    const root = elementRange(xml, ['table'])?.attrs;
+    const name = root?.displayName ?? root?.name,
+      id = numInteger(root?.id, 1);
+    if (name === undefined || id === undefined) continue;
+    const rels = readPartRelationships(path, partText);
+    const relationships = rels.records.flatMap((record) => {
+      if (record.external) return [];
+      const entryPath = rels.pathOf(record.target),
+        parts = capturePreservedClosure(context, entryPath);
+      return parts === undefined ? [] : [{id: record.id, type: record.type, entryPath, parts}];
+    });
+    // A relationship left behind would leave the part citing nothing, so the table is the model's then.
+    if (relationships.length === rels.records.length)
+      tables.set(name.toLowerCase(), {xml, id, relationships});
+  }
+  return tables;
 }
 
 // Reconstruct an inspectable model of each pivot table hosted on a sheet. A pivot is reached by a

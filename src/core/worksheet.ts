@@ -45,7 +45,7 @@ import {INTERNAL} from './internal.ts';
 import {clearCoveredValues} from './merge.ts';
 import type {HeaderFooter, PageBreak, PageMargins, PageSetup, PrintOptions} from './page-setup.ts';
 import {type ParsedPivotTable, PivotTable, type PivotTableOptions} from './pivot-table.ts';
-import type {PreservedWorksheetReference} from './preserved.ts';
+import type {PreservedLegacyDrawing, PreservedWorksheetReference} from './preserved.ts';
 import {
   deriveCredential,
   type SheetProtection,
@@ -1559,6 +1559,7 @@ export class Worksheet {
    * methods. Declared last so every private field it closes over is already in scope.
    */
   readonly [INTERNAL]: WorksheetInternals = {
+    legacyDrawing: undefined,
     rename: (name) => {
       this.#name = name;
     },
@@ -1703,6 +1704,8 @@ function assertSpliceFits(axis: 'row' | 'column', start: number, insertCount: nu
  * `core/internal.ts`.
  */
 export interface WorksheetInternals {
+  /** The VML part read with the sheet's form controls and embedded objects, when it has any. */
+  legacyDrawing: PreservedLegacyDrawing | undefined;
   rename(name: string): void;
   readonly preservedXml: string[];
   replacePreservedReferences(references: readonly PreservedWorksheetReference[]): void;

@@ -40,6 +40,15 @@ export const INTERNAL: unique symbol = Symbol('ts-xlsx codec channel');
 export const NAMED_STYLE_ID: unique symbol = Symbol('ts-xlsx named style link');
 
 /**
+ * Keys the column format a `Cell` read from a file was seen against, held only by a cell that does without
+ * some facet of it. A cell an author adds takes from its column whatever it does not state. A cell in a file
+ * states its format whole, so the plain cell in a shaded column is plain, and writing it like an authored
+ * one would shade it. The column's format is kept rather than a flag, so that a column formatted anew after
+ * the read still reaches the cell.
+ */
+export const COLUMN_FORMAT: unique symbol = Symbol('ts-xlsx column format seen');
+
+/**
  * The exhaustiveness proof the mirror types are built on: instantiate it with a `keyof` difference
  * that should be empty. An unmirrored field leaves that difference non-`never`, which does not
  * satisfy the constraint, so the build fails naming the field that was missed: a type error at the

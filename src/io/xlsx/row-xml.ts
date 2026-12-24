@@ -12,8 +12,9 @@ import type {FormulaPlacement} from '../../core/array-formula-ranges.ts';
 import {type Cell, cellHasOwnStyle} from '../../core/cell.ts';
 import {type DateEpoch, DEFAULT_DATE_NUMFMT, dateToSerial} from '../../core/date.ts';
 import {mangleFormula} from '../../core/formula.ts';
-import {NAMED_STYLE_ID} from '../../core/internal.ts';
-import {CELL_STYLE_FACETS, type CellStyle, type Fill} from '../../core/style.ts';
+import {COLUMN_FORMAT, NAMED_STYLE_ID} from '../../core/internal.ts';
+import {modelEqual} from '../../core/model-patch.ts';
+import {CELL_STYLE_FACETS, type CellStyle, type Fill, pickStyleFacets} from '../../core/style.ts';
 import {
   type FormulaResult,
   detectValueType,
@@ -241,8 +242,9 @@ export function rowOpenTag(number: number): string {
 function composeCellStyle(
   cell: Cell,
   rowFill: Fill | undefined,
-  colDef: ColumnProperties | undefined,
+  column: ColumnProperties | undefined,
 ): XfStyle {
+  const colDef = inheritable(cell[COLUMN_FORMAT], column);
   const style: {-readonly [K in keyof XfStyle]?: XfStyle[K]} = {};
   for (const facet of CELL_STYLE_FACETS) inheritFacet(style, facet, cell, colDef);
   // A row carries a fill and nothing else, so it sits between the cell and the column on this one
@@ -257,6 +259,19 @@ function composeCellStyle(
   const xfId = cell[NAMED_STYLE_ID];
   if (xfId !== undefined) style.xfId = xfId;
   return style;
+}
+
+// What of its column's format a cell may take: all of it, short of what a cell read from a file was already
+// seen to do without. A facet the column was given since is not among those.
+function inheritable(
+  seen: Readonly<CellStyle> | undefined,
+  column: ColumnProperties | undefined,
+): Readonly<CellStyle> | undefined {
+  if (seen === undefined || column === undefined) return column;
+  const facets = pickStyleFacets(column);
+  for (const facet of CELL_STYLE_FACETS)
+    if (modelEqual(seen[facet], facets[facet])) delete facets[facet];
+  return facets;
 }
 
 // One facet at a time, so `target[key] = a[key] ?? b[key]` typechecks without a cast: the

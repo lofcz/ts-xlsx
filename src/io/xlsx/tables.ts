@@ -147,6 +147,8 @@ export function parseTable(
     onOpen(elementName, attrs, selfClosing) {
       switch (localName(elementName)) {
         case 'table':
+          // The root alone. The extension holding a table's alternative text is an `<x14:table>`.
+          if (ref !== undefined) break;
           // `displayName` is the table's name: over a part whose `name` said `Internal` and whose
           // `displayName` said `Shown`, Excel 16.0 computed `SUM(Shown[h])` and made `SUM(Internal[h])`
           // a `#REF!`. `name` stands in only for a part that leaves `displayName` out.

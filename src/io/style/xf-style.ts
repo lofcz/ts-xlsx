@@ -8,7 +8,7 @@
 // each hands back the same {@link StyleTable}.
 
 import {applyCellStyle, type Cell} from '../../core/cell.ts';
-import {NAMED_STYLE_ID} from '../../core/internal.ts';
+import {COLUMN_FORMAT, NAMED_STYLE_ID} from '../../core/internal.ts';
 import {
   type Border,
   type CellStyle,
@@ -16,6 +16,7 @@ import {
   type Font,
   type Protection,
   assignStyleFacets,
+  CELL_STYLE_FACETS,
 } from '../../core/style.ts';
 import type {NamedCellStyle, TableStyleTable} from '../../core/workbook-styles.ts';
 
@@ -37,6 +38,15 @@ export interface XfStyle extends Readonly<CellStyle> {
   readonly quotePrefix?: boolean;
   /** The `xfId` link into the named-style layer (`cellStyleXfs`); absent for the Normal default (0). */
   readonly xfId?: number;
+}
+
+/**
+ * A `cellXfs` entry before its named style is merged in. A facet it leaves out and one it sets to none
+ * both have no value here, so `plain` names the second kind: a cell set back to General in a percent style
+ * is not a percentage.
+ */
+export interface DirectXf extends XfStyle {
+  readonly plain?: readonly ('numFmt' | 'fill' | 'border')[];
 }
 
 /** The parsed style table: the cell formats a cell/row/column `s` indexes, plus the named cell-style
@@ -73,6 +83,8 @@ export interface PreservedStyleTables {
   readonly indexedColors: readonly string[];
   readonly mruColors: readonly string[];
   readonly tableStyles: TableStyleTable;
+  /** The part's `<extLst>` entries: slicer and timeline styles, each with its own formats inside. */
+  readonly extensions: readonly string[];
 }
 
 /** The preserved sub-tables of a stylesheet that carries none: a package with no `styles.xml`, and
@@ -82,6 +94,7 @@ export const NO_PRESERVED_STYLE_TABLES: PreservedStyleTables = {
   indexedColors: [],
   mruColors: [],
   tableStyles: {styles: []},
+  extensions: [],
 };
 
 /** The xf layer of a stylesheet: what {@link resolveStyleTable} assembles out of the format tables,
@@ -165,11 +178,23 @@ export function numFmtCodeFor(id: number, custom: ReadonlyMap<number, string>): 
  * and the BIFF12 reader, so a styled cell keeps its look regardless of which serialisation it came
  * from, and the two cannot drift on what "applying a style" means.
  */
-export function applyXfToCell(cell: Cell, style: XfStyle | undefined): void {
+export function applyXfToCell(cell: Cell, style: XfStyle | undefined, column?: XfStyle): void {
+  if (column !== undefined && column !== style && lacksFacetOf(style, column))
+    cell[COLUMN_FORMAT] = column;
   if (style === undefined) return;
   applyCellStyle(cell, style);
   if (style.quotePrefix !== undefined) cell.quotePrefix = style.quotePrefix;
   if (style.xfId !== undefined) cell[NAMED_STYLE_ID] = style.xfId;
+}
+
+/** Whether `column` has a facet that `style`, a format stated whole, does without. */
+export function lacksFacetOf(
+  style: Readonly<CellStyle> | undefined,
+  column: Readonly<CellStyle>,
+): boolean {
+  return CELL_STYLE_FACETS.some(
+    (facet) => column[facet] !== undefined && style?.[facet] === undefined,
+  );
 }
 
 /**
@@ -228,7 +253,7 @@ export interface XfDeps {
  * two readers used to hold a copy each, cross-referenced by a comment saying they agreed.
  */
 export function resolveStyleTable(tables: {
-  readonly directXfs: ReadonlyArray<XfStyle>;
+  readonly directXfs: ReadonlyArray<DirectXf>;
   readonly namedXfs: ReadonlyArray<XfStyle>;
   readonly labels: ReadonlyArray<StyleLabel>;
   readonly fonts: ReadonlyArray<Font | undefined>;
@@ -237,10 +262,12 @@ export function resolveStyleTable(tables: {
 
   // A draft xf only holds keys for facets it actually set, so the spread merge takes the named base
   // and lets the direct entry override exactly what it names.
-  const cellXfs: XfStyle[] = directXfs.map((xf) => {
-    if (xf.xfId === undefined) return xf;
-    const named = namedXfs[xf.xfId];
-    return named === undefined ? xf : {...named, ...xf};
+  const cellXfs: XfStyle[] = directXfs.map(({plain, ...xf}) => {
+    const named = xf.xfId === undefined ? undefined : namedXfs[xf.xfId];
+    if (named === undefined) return xf;
+    const base: {-readonly [K in keyof XfStyle]?: XfStyle[K]} = {...named};
+    for (const facet of plain ?? []) delete base[facet];
+    return {...base, ...xf};
   });
 
   // A label's xfId is its cellStyleXfs index, so keying the labels by it puts that fact in the code

@@ -30,7 +30,9 @@ One outbound relationship of a [`PreservedPart`](./preserved.md#preservedpart): 
 the relationship Type URI, and its target. An internal relationship's `targetPath` is the resolved
 package path of the part it points at (the writer re-numbers and rewires it); an `external`
 relationship's `targetPath` is the raw `Target` verbatim (a linked workbook's path or URL). It is
-outside the package, so it is emitted unchanged with `TargetMode="External"` and never remapped.
+outside the package, so it is emitted unchanged with `TargetMode="External"` and never remapped. So is
+a target that starts with `#`, a place in the workbook that a shape or a picture links to, without the
+mode: no part is there to follow it to.
 Preserving external relationships is what keeps an `externalLink` part's pointer to its source
 workbook alive, so a round-trip does not orphan the `[n]` external references formulas resolve through.
 

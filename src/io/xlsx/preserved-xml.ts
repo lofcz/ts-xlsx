@@ -6,7 +6,8 @@ import {CF_EXT_URI, DATA_VALIDATION_EXT_URI, SLICER_LIST_EXT_URI} from './namesp
 import {SPARKLINE_URI} from './sparklines.ts';
 import {transitionalPart} from './strict-parts.ts';
 
-const sheetOrder = [
+/** The children of a worksheet in schema order; a chart sheet's are a subset of them. */
+export const SHEET_CHILD_ORDER: readonly string[] = [
   'sheetPr',
   'dimension',
   'sheetViews',
@@ -82,7 +83,7 @@ export function captureWorksheetXml(xml: string): string[] {
   xml = new TextDecoder().decode(
     transitionalPart(new TextEncoder().encode(xml), 'application/xml'),
   );
-  const root = elementRange(xml, ['worksheet']);
+  const root = elementRange(xml, ['worksheet']) ?? elementRange(xml, ['chartsheet']);
   if (!root) return [];
   const namespaces = Object.fromEntries(
     Object.entries(root.attrs).filter(([key]) => key === 'xmlns' || key.startsWith('xmlns:')),
@@ -111,6 +112,20 @@ export function captureWorksheetXml(xml: string): string[] {
   return fragments;
 }
 
+/** The relationship ids the preserved extension lists cite, as the source numbered them. */
+export function extensionRelationshipIds(fragments: readonly string[]): ReadonlySet<string> {
+  const ids = new Set<string>();
+  const collect = (node: XmlNode): void => {
+    for (const [key, value] of Object.entries(node.attrs)) if (key.endsWith(':id')) ids.add(value);
+    for (const child of xmlChildren(node)) collect(child);
+  };
+  for (const fragment of fragments) {
+    const node = xmlTree(fragment);
+    if (localName(node.name) === 'extLst') collect(node);
+  }
+  return ids;
+}
+
 export function restoreWorksheetXml(
   xml: string,
   fragments: readonly string[],
@@ -128,7 +143,7 @@ export function restoreWorksheetXml(
     const node = xmlTree(fragment);
     rewrite(node);
     const name = localName(node.name);
-    if (name === 'worksheet') {
+    if (name === 'worksheet' || name === 'chartsheet') {
       const root = elementRange(xml, ['worksheet']);
       if (root)
         xml =
@@ -147,9 +162,12 @@ export function restoreWorksheetXml(
         continue;
       }
     }
-    const index = sheetOrder.indexOf(name),
-      next = sheetOrder
-        .slice(index + 1)
+    // Controls and embedded objects come wrapped in an `mc:AlternateContent`, whose place is theirs.
+    const placed = [node, ...xmlChildren(node).flatMap((choice) => xmlChildren(choice))]
+      .map((child) => localName(child.name))
+      .find((child) => SHEET_CHILD_ORDER.includes(child));
+    const index = SHEET_CHILD_ORDER.indexOf(placed ?? 'webPublishItems'),
+      next = SHEET_CHILD_ORDER.slice(index + 1)
         .map((key) => directChildRange(xml, 'worksheet', key))
         .find((range) => range !== undefined);
     const root = elementRange(xml, ['worksheet']);

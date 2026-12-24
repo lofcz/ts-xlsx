@@ -303,7 +303,7 @@ function readCellRecord(
   // from a cell that meant xf 0 on a formatted row, which therefore reads with the row's format.
   const style = styleResolution.styleFor(column + 1, styleIndex > 0 ? styleIndex : -1, xfStyles);
   const cell = sheet.getCell(encodeAddress(column + 1, row));
-  applyXfToCell(cell, style);
+  applyXfToCell(cell, style, styleResolution.columnFormat(column + 1, xfStyles));
 
   const ctx: ValueContext = {
     sharedStrings,

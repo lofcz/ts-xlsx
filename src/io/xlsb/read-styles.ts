@@ -33,6 +33,7 @@ import {
   type StyleLabel,
   type StyleTable,
   type XfDeps,
+  type DirectXf,
   type XfStyle,
 } from '../style/xf-style.ts';
 import {RecordReader} from './primitives.ts';
@@ -66,7 +67,7 @@ export function parseStyleTable(part: Uint8Array | undefined): StyleTable {
   const fills: Array<Fill | undefined> = [];
   const borders: Array<Border | undefined> = [];
   const namedXfs: XfStyle[] = [];
-  const directXfs: XfStyle[] = [];
+  const directXfs: DirectXf[] = [];
   const labels: StyleLabel[] = [];
   const blocks = blockTracker(COLLECTIONS);
 
@@ -113,9 +114,10 @@ export function parseStyleTable(part: Uint8Array | undefined): StyleTable {
 // `BrtXF` ([MS-XLSB] 2.4.876): five facet indices, the two inline alignment scalars, then two flag
 // words. `isDirect` distinguishes a cellXfs entry (whose ixfeParent links to a named style) from a
 // cellStyleXfs entry (whose ixfeParent is the 0xFFFF "I am the named style" marker).
-function readXf(reader: RecordReader, deps: XfDeps, isDirect: boolean): XfStyle {
+function readXf(reader: RecordReader, deps: XfDeps, isDirect: boolean): DirectXf {
   const parent = reader.u16();
-  const numFmt = numFmtCodeFor(reader.u16(), deps.numFmtCodes);
+  const formatId = reader.u16();
+  const numFmt = numFmtCodeFor(formatId, deps.numFmtCodes);
   const font = deps.fonts[reader.u16()];
   const fill = deps.fills[reader.u16()];
   const borderIndex = reader.u16();
@@ -126,7 +128,7 @@ function readXf(reader: RecordReader, deps: XfDeps, isDirect: boolean): XfStyle 
   const indent = reader.u8();
   const flags = reader.u16();
 
-  const draft: {-readonly [K in keyof XfStyle]?: XfStyle[K]} = {};
+  const draft: {-readonly [K in keyof DirectXf]?: DirectXf[K]} = {};
   if (numFmt !== undefined) draft.numFmt = numFmt;
   if (font) draft.font = font;
   if (fill) draft.fill = fill;
@@ -139,7 +141,10 @@ function readXf(reader: RecordReader, deps: XfDeps, isDirect: boolean): XfStyle 
   // with a leading apostrophe stripped.
   if ((flags & 0x8000) !== 0) draft.quotePrefix = true;
   // Only a link beyond the Normal default (0) carries information, and only a direct format has one.
-  if (isDirect && parent !== NOT_A_CELL_XF && parent > 0) draft.xfId = parent;
+  if (isDirect && parent !== NOT_A_CELL_XF && parent > 0) {
+    draft.xfId = parent;
+    if (formatId === 0) draft.plain = ['numFmt'];
+  }
   return draft;
 }
 

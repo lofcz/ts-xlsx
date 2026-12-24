@@ -204,6 +204,8 @@ export class StyleRegistry {
   // even when it declares no custom style at all.
   #tableStyles: TableStyleTable = {styles: []};
 
+  readonly #extensions: string[] = [];
+
   // Table styles authored on the workbook, serialised on registration and keyed by name so a second
   // definition of the same name replaces the first, as does one that overrides a preserved
   // definition, since two `<tableStyle>` elements sharing a name leave a table's reference ambiguous.
@@ -322,6 +324,11 @@ export class StyleRegistry {
     this.#tableStyles = table;
   }
 
+  /** Seed the part's `<extLst>` entries read from a file, re-emitted verbatim. */
+  seedExtensions(fragments: readonly string[]): void {
+    this.#extensions.push(...fragments);
+  }
+
   /**
    * Serialise a table style authored on the workbook, interning each element's formatting into the
    * differential-style table and emitting the `dxfId` that reaches it. Call after
@@ -411,7 +418,9 @@ export class StyleRegistry {
       '<fill><patternFill patternType="none"/></fill>' +
       '<fill><patternFill patternType="gray125"/></fill>' +
       this.#fills.entries.join('');
-    const cellXfs = this.#formats.map((format) => xfXml(format, format.xfId)).join('');
+    const cellXfs = this.#formats
+      .map((format) => xfXml(format, format.xfId, this.#cellStyleXfs[format.xfId]))
+      .join('');
     const cellStyleXfs = this.#cellStyleXfs.map((format) => xfXml(format, null)).join('');
     const cellStyles = this.#cellStyleNames.map(cellStyleTag).join('');
     const fontCount = RESERVED_FONT_COUNT + this.#fonts.size;
@@ -431,6 +440,7 @@ export class StyleRegistry {
       this.#dxfsXml() +
       this.#tableStylesXml() +
       this.#colorsXml() +
+      (this.#extensions.length === 0 ? '' : `<extLst>${this.#extensions.join('')}</extLst>`) +
       '</styleSheet>'
     );
   }
@@ -445,12 +455,13 @@ export class StyleRegistry {
   #foreignNamespaceAttrs(): string {
     const namespaces = this.#tableStyles.namespaces ?? [];
     if (namespaces.length === 0) return '';
-    const declarations = namespaces.map((ns) => ` xmlns:${ns.prefix}="${escapeAttr(ns.uri)}"`);
+    const compatible = namespaces.some((ns) => ns.prefix === 'mc' || ns.ignorable);
+    const foreign = namespaces.filter((ns) => ns.prefix !== 'mc');
+    const declarations = foreign.map((ns) => ` xmlns:${ns.prefix}="${escapeAttr(ns.uri)}"`);
     const ignorable = namespaces.filter((ns) => ns.ignorable).map((ns) => ns.prefix);
     const compatibility =
-      ignorable.length === 0
-        ? ''
-        : ` xmlns:mc="${MARKUP_COMPATIBILITY_NS}" mc:Ignorable="${escapeAttr(ignorable.join(' '))}"`;
+      (compatible ? ` xmlns:mc="${MARKUP_COMPATIBILITY_NS}"` : '') +
+      (ignorable.length === 0 ? '' : ` mc:Ignorable="${escapeAttr(ignorable.join(' '))}"`);
     return declarations.join('') + compatibility;
   }
 

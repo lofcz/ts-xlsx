@@ -205,3 +205,22 @@ test('a label out of order titles the entry its xfId names, not the one it was d
     ],
   );
 });
+
+test('a facet an xf sets back to none does not come back from its named style', () => {
+  const sheet = (xfs: string) =>
+    parseStyleTable(
+      '<styleSheet>' +
+        `<fills><fill><patternFill patternType="none"/></fill><fill>${solidBody('FFFF0000')}</fill></fills>` +
+        '<cellStyleXfs count="2"><xf/><xf numFmtId="9" fillId="1"/></cellStyleXfs>' +
+        `<cellXfs>${xfs}</cellXfs></styleSheet>`,
+    ).cellXfs;
+  const [stated, left, applied, unapplied] = sheet(
+    '<xf numFmtId="0" xfId="1"/><xf xfId="1"/>' +
+      '<xf numFmtId="9" fillId="0" xfId="1" applyFill="1"/><xf numFmtId="9" fillId="0" xfId="1"/>',
+  );
+  assert.equal(stated?.numFmt, undefined, 'General in a percent style is General');
+  assert.equal(left?.numFmt, '0%', 'an xf that says nothing has the style');
+  assert.equal(applied?.fill, undefined);
+  assert.deepEqual(unapplied?.fill, RED, 'fill 0 without the flag is a fill left to the style');
+  assert.ok(stated !== undefined && !('plain' in stated));
+});

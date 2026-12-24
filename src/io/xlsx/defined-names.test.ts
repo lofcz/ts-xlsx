@@ -96,3 +96,14 @@ test('a localSheetId pointing past the loaded sheets reads back as a global name
   const back = readXlsx(patched);
   assert.deepEqual([...back.definedNames], [{name: 'N', refersTo: 'S!$A$1'}]);
 });
+
+test('tens of thousands of names are written in one pass over them', () => {
+  const wb = new Workbook();
+  wb.addWorksheet('S').getCell('A1').value = 1;
+  for (let i = 0; i < 30_000; i++) wb.defineName({name: `Name_${i}`, refersTo: `S!$A$${i + 1}`});
+  const started = performance.now();
+  assert.match(workbookXmlOf(wb), /name="Name_29999"/);
+  // Reading every formula against a set of its own took minutes; the bound is only there to tell the two
+  // apart on any machine.
+  assert.ok(performance.now() - started < 20_000);
+});

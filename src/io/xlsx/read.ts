@@ -60,6 +60,7 @@ import {
   readSheetPreservedReferences,
   readSheetPrinterSettings,
   readSheetTables,
+  readTableMarkup,
   readWorkbookPersons,
   externalReferenceRegistrationsPass,
   pivotCacheRegistrationsPass,
@@ -79,6 +80,7 @@ import {
   workbookViewPass,
 } from './read-workbook-xml.ts';
 import {worksheetPass} from './read-worksheet.ts';
+import {captureBookViews, captureSheetMarkup, type PackageMarkup} from './source-markup.ts';
 
 /**
  * Read a spreadsheet package into a {@link Workbook}.
@@ -96,6 +98,17 @@ import {worksheetPass} from './read-worksheet.ts';
  *   truncated archive, or one exceeding the inflate bound (a probable zip bomb).
  */
 export function readXlsx(data: Uint8Array, options: ReadPackageOptions = {}): Workbook {
+  return readPackage(data, options);
+}
+
+/** {@link ReadPackageOptions} plus what only an edit merge asks of a read. */
+export interface InternalReadOptions extends ReadPackageOptions {
+  /** Filled with the package's own markup of what the model holds only in part. */
+  readonly markup?: PackageMarkup;
+}
+
+/** {@link readXlsx} with the internal options, for the merge that reads three packages through it. */
+export function readPackage(data: Uint8Array, options: InternalReadOptions): Workbook {
   const {files, pkg, documentPath, workbookXml} = openSpreadsheetPackage(
     data,
     options.maxUncompressedBytes,
@@ -140,6 +153,7 @@ export function readXlsx(data: Uint8Array, options: ReadPackageOptions = {}): Wo
     sharedStrings,
     xfStyles,
     cellMetadata: readCellMetadata(workbookRels),
+    markup: options.markup,
     // A picture used on more than one sheet is one media part; caching by media path across the
     // whole loop keeps it a single workbook image so a re-write does not duplicate the bytes.
     imageIdByMediaPath: new Map<string, number>(),
@@ -159,6 +173,8 @@ export function readXlsx(data: Uint8Array, options: ReadPackageOptions = {}): Wo
   // Preserve the custom table-style definitions so a table referencing one by name still resolves to
   // a real definition after a re-write instead of rendering unstyled.
   workbook[INTERNAL].restoreTableStyles(preserved.tableStyles);
+  // And the slicer and timeline styles, which the preserved slicers name.
+  workbook[INTERNAL].restoreStyleExtensions(preserved.extensions);
   // Preserve the theme part so a branded colour/font scheme is not overwritten by the default theme
   // the writer emits for a workbook that has none.
   readWorkbookTheme(context, workbookRels);
@@ -212,11 +228,14 @@ export function readXlsx(data: Uint8Array, options: ReadPackageOptions = {}): Wo
   // corrupt package as the caller's mistake, and dropping the sheet would take its cells, its place
   // in the order, and every `localSheetId` that indexes past it. `sheetOrder` therefore carries the
   // name the model ended up with, which is what a scoped defined name has to resolve against.
-  for (const {name, relId, state} of repairedSheetNames(sheets.result())) {
+  const {markup} = context;
+  if (markup !== undefined) markup.bookViews = captureBookViews(workbookXml);
+  for (const {name, relId, state, sheetId} of repairedSheetNames(sheets.result())) {
     const target = workbookRels.byId(relId)?.target;
     const sheet = workbook.addWorksheet(name, state === undefined ? undefined : {state});
     if (workbookRels.byId(relId)?.type.endsWith('/chartsheet')) sheet.kind = 'chartsheet';
     sheetOrder.push(sheet.name);
+    if (sheetId !== undefined) markup?.sheetIds.set(sheet, sheetId);
     readSheet(sheet, target === undefined ? undefined : workbookRels.pathOf(target), sheetContext);
   }
 
@@ -316,12 +335,19 @@ function readSheet(sheet: Worksheet, path: string | undefined, context: SheetRea
   if (comments !== undefined) applyNotes(sheet, comments);
 
   readSheetImages(context, sheetRels, sheet);
-  readSheetBackground(context, sheetRels, sheet);
+  readSheetBackground(context, sheetRels, references.result(), sheet);
   if (sheetXml !== undefined) {
     readSheetPreservedReferences(context, sheetRels, references.result(), sheet);
     readSheetCharts(context.pkg, sheetRels, sheet);
     readCellFeatures(context, context.workbookRels, sheetXml, sheet);
     sheet[INTERNAL].preservedXml.push(...captureWorksheetXml(sheetXml));
+    context.markup?.sheets.set(
+      sheet,
+      captureSheetMarkup(sheetXml, xfStyles, {
+        comments: sheetRels.relatedText('comments'),
+        tables: readTableMarkup(context, sheetRels),
+      }),
+    );
   }
 
   readSheetTables(context, sheetRels, sheet, definedNames);

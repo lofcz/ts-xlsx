@@ -32,6 +32,8 @@ export interface SheetEntry {
   readonly name: string;
   readonly relId: string;
   readonly state?: WorksheetState['state'];
+  /** The id slicers and timelines know the sheet by, when the file gives one a sheet can carry. */
+  readonly sheetId?: number;
 }
 
 export function workbookSheetsPass(): CollectingPass<SheetEntry[]> {
@@ -40,9 +42,16 @@ export function workbookSheetsPass(): CollectingPass<SheetEntry[]> {
     handlers: {
       onOpen(name, attrs, _selfClosing, scope) {
         if (localName(name) !== 'sheet') return;
-        const entry: {name: string; relId: string; state?: WorksheetState['state']} = {
+        const sheetId = numInteger(attrs.sheetId, 1);
+        const entry: {
+          name: string;
+          relId: string;
+          state?: WorksheetState['state'];
+          sheetId?: number;
+        } = {
           name: attrs.name ?? '',
           relId: relAttr(scope, attrs, 'id') ?? '',
+          ...(sheetId === undefined ? {} : {sheetId}),
         };
         // `visible` is the schema default and the model's, so it is dropped rather than stored:
         // keeping it would put a `state="visible"` attribute into a file Excel writes without one.

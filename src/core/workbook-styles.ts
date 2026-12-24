@@ -155,6 +155,9 @@ export class WorkbookStyleTables {
   // that reference dangling and the table renders unstyled.
   #tableStyles: TableStyleTable = {styles: []};
 
+  // The `<extLst>` entries of styles.xml, verbatim: a slicer or timeline names a style defined there.
+  readonly #extensions: string[] = [];
+
   // Table styles authored on this workbook, keyed by name so registering the same name twice replaces
   // rather than duplicates: two definitions sharing a name leave a table's reference ambiguous.
   readonly #customTableStyles = new Map<string, TableStyle>();
@@ -223,5 +226,13 @@ export class WorkbookStyleTables {
 
   restoreTableStyles(table: TableStyleTable): void {
     this.#tableStyles = table;
+  }
+
+  get extensions(): readonly string[] {
+    return this.#extensions;
+  }
+
+  restoreExtensions(fragments: readonly string[]): void {
+    replaceContents(this.#extensions, fragments);
   }
 }

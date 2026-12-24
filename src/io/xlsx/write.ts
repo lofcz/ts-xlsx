@@ -13,11 +13,12 @@ import type {Person} from '../../core/comment-thread.ts';
 import {formulaNamesInScope} from '../../core/formula.ts';
 import {pictureProperties} from '../../core/image.ts';
 import {INTERNAL} from '../../core/internal.ts';
+import type {Table} from '../../core/table.ts';
 import type {Workbook} from '../../core/workbook.ts';
 import type {Worksheet} from '../../core/worksheet.ts';
 import {AuthoringError, InternalError, quoted} from '../../errors.ts';
 import {isRelType} from '../../rel-type.ts';
-import {relsPathFor, THEME_PART_PATH} from '../opc/part-paths.ts';
+import {relativePartPath, relsPathFor, THEME_PART_PATH} from '../opc/part-paths.ts';
 import {relsPartXml} from '../opc/rels.ts';
 import {FIXED_ENTRY_MTIME} from '../opc/zip-mtime.ts';
 import {cellImageMetadata, appendCellImageParts} from './cell-images.ts';
@@ -28,10 +29,12 @@ import {appendCheckboxParts} from './checkboxes.ts';
 import {collectComments, commentsXml, liveCells, vmlDrawingXml} from './comments.ts';
 import {planHyperlinks} from './hyperlinks.ts';
 import {type DrawingImage, drawingXml} from './images.ts';
+import {drawsControls, withNoteBoxes} from './legacy-drawing.ts';
 import {
   type BackgroundPlan,
   type CommentPlan,
   type DrawingPlan,
+  type KeptLegacyDrawing,
   type MediaPlan,
   type PicturesJoiningDrawing,
   type PivotPlan,
@@ -72,10 +75,16 @@ import {
   worksheetPart,
 } from './part-names.ts';
 import {pivotCacheDefinitionXml, pivotCacheRecordsXml, pivotTableXml} from './pivot.ts';
-import {restoreWorksheetXml} from './preserved-xml.ts';
+import {extensionRelationshipIds, restoreWorksheetXml} from './preserved-xml.ts';
 import {REL} from './relationships.ts';
 import type {FlushedSheet} from './row-xml.ts';
 import {SharedStringTable} from './shared-strings.ts';
+import {
+  applySheetMarkup,
+  type PackageMarkupEdit,
+  type SheetMarkupEdit,
+  type TableMarkup,
+} from './source-markup.ts';
 import {appendSparklineXml} from './sparklines.ts';
 import {StyleRegistry} from './styles.ts';
 import {tableXml} from './tables.ts';
@@ -132,6 +141,9 @@ export interface InternalWriteOptions extends WriteOptions {
    * extent folds into `<dimension>`. Absent for the buffered path, which holds every row live.
    */
   readonly flushed?: ReadonlyMap<Worksheet, FlushedSheet>;
+
+  /** The source markup an edit merge writes in place of what the model would spell. */
+  readonly markup?: PackageMarkupEdit;
 }
 
 /**
@@ -145,6 +157,11 @@ export interface InternalWriteOptions extends WriteOptions {
  *   or holds a value the writer cannot yet represent.
  */
 export function writeXlsx(workbook: Workbook, options: WriteOptions = {}): Uint8Array {
+  return writePackage(workbook, options);
+}
+
+/** {@link writeXlsx} with the internal options, for the merge that writes a source's markup back. */
+export function writePackage(workbook: Workbook, options: InternalWriteOptions): Uint8Array {
   return zipSync(buildPackageParts(workbook, options), {level: 6, mtime: FIXED_ENTRY_MTIME});
 }
 
@@ -211,6 +228,7 @@ export function createStyleRegistry(workbook: Workbook): StyleRegistry {
   // Seed the custom table-style definitions so a table's `styleName` still names a real definition and
   // each element's dxfId still indexes the differential-style table seeded above at its original index.
   styles.seedTableStyles(workbook.tableStyles);
+  styles.seedExtensions(workbook[INTERNAL].styleExtensions());
   // Authored styles append after the preserved ones, and intern their elements' formatting after the
   // seeded dxfs: the ordering that keeps every preserved dxfId pointing where it did.
   for (const style of workbook.customTableStyles) styles.addTableStyle(style);
@@ -270,11 +288,12 @@ function planSheet(context: {
   readonly index: number;
   readonly media: MediaPlan;
   readonly preserved: PreservedPlan;
+  readonly markup: SheetMarkupEdit | undefined;
   readonly numbering: PartNumbering;
   // What the streaming writer already flushed for this sheet, whose cells are gone from the model.
   readonly flushed?: FlushedSheet | undefined;
 }): SheetPlan {
-  const {sheet, index, media, preserved, numbering, flushed} = context;
+  const {sheet, index, media, preserved, markup, numbering, flushed} = context;
   const rels = new RelationshipLedger(worksheetPart(index + 1));
 
   const tables: TablePlan[] = sheet.tables.map((table) => {
@@ -308,11 +327,16 @@ function planSheet(context: {
   // nothing to say, and no head id for its replies or its fallback to hang off.
   const threads = sheet.commentThreads.filter((thread) => thread.comments.length > 0);
   const sheetComments = collectComments(liveCells(sheet), threads, flushed?.notes ?? []);
+  const keepsLegacyDrawing = (preserved.perSheet[index] ?? []).some(
+    (reference) => reference.element === 'legacyDrawing',
+  );
   let comments: CommentPlan | null = null;
   if (sheetComments.length > 0) {
-    const vmlRelId = rels.add(REL.vmlDrawing, vmlDrawingPart(index + 1));
+    const vmlRelId = keepsLegacyDrawing
+      ? undefined
+      : rels.add(REL.vmlDrawing, vmlDrawingPart(index + 1));
     rels.add(REL.comments, commentsPart(index + 1));
-    comments = {number: index + 1, comments: sheetComments, vmlRelId};
+    comments = {number: index + 1, comments: sheetComments, vmlRelId, source: markup?.comments};
   }
   let threadedComments: ThreadedCommentPlan | null = null;
   if (threads.length > 0) {
@@ -386,16 +410,22 @@ function numbersOf(
 // share a sheet, since a sheet that kept a drawing writes its pictures into it, so the drawing slot
 // takes whichever exists; a comment's VML rides the legacy-drawing slot; and each preserved slicer
 // surfaces its rel id so the `<x14:slicerList>` can reactivate the widget rather than orphan its part.
-function resolveSheetReferences(plan: SheetPlan): SheetReferences {
+function resolveSheetReferences(plan: SheetPlan, preservedXml: readonly string[]): SheetReferences {
   const refs = plan.preservedRefs;
+  // A table's slicers are listed in an extension of their own, which the sheet carries as it was. Listing
+  // them among a pivot table's as well would have two lists claim one part.
+  const listed = extensionRelationshipIds(preservedXml);
   const preservedDrawingRelId = refs.find((ref) => ref.element === 'drawing')?.relId ?? null;
+  const legacyDrawingRelId = refs.find((ref) => ref.element === 'legacyDrawing')?.relId ?? null;
   const legacyDrawingHFRelId = refs.find((ref) => ref.element === 'legacyDrawingHF')?.relId ?? null;
   const slicerRelIds = refs
-    .filter((ref) => isRelType(ref.relType, 'slicer'))
+    .filter(
+      (ref) => isRelType(ref.relType, 'slicer') && !listed.has(ref.sourceRelationshipId ?? ''),
+    )
     .map((ref) => ref.relId);
   return {
     drawingRelId: plan.drawing?.relId ?? preservedDrawingRelId,
-    legacyDrawingRelId: plan.comments?.vmlRelId ?? null,
+    legacyDrawingRelId: plan.comments?.vmlRelId ?? legacyDrawingRelId,
     printerSettingsRelId: plan.printerSettings?.relId ?? null,
     backgroundRelId: plan.background?.relId ?? null,
     legacyDrawingHFRelId,
@@ -491,12 +521,37 @@ interface PackagePlan {
   readonly allPivots: readonly PivotPlan[];
 }
 
+// The VML parts written in place of a generated one. A merge that left a sheet's notes alone keeps the part
+// as it is; otherwise one that draws controls keeps those, with the boxes of the notes the sheet now has.
+function keptLegacyDrawings(
+  sheets: readonly Worksheet[],
+  markup: PackageMarkupEdit | undefined,
+): Map<Worksheet, KeptLegacyDrawing> {
+  const kept = new Map<Worksheet, KeptLegacyDrawing>();
+  for (const sheet of sheets) {
+    const reference = sheet[INTERNAL].legacyDrawing;
+    if (reference === undefined) continue;
+    const entry = reference.parts.find((part) => part.path === reference.entryPath);
+    if (markup?.sheets.get(sheet)?.comments !== undefined) {
+      kept.set(sheet, {reference, redraw: (vml) => vml});
+    } else if (entry !== undefined && drawsControls(new TextDecoder().decode(entry.bytes))) {
+      const threads = sheet.commentThreads.filter((thread) => thread.comments.length > 0);
+      kept.set(sheet, {
+        reference,
+        redraw: (vml) => withNoteBoxes(vml, collectComments(liveCells(sheet), threads, [])),
+      });
+    }
+  }
+  return kept;
+}
+
 // Resolve the whole package graph: the media the sheets share, the verbatim-preserved parts numbered
 // past the generated ones, then every sheet's parts in a single pass through {@link planSheet}.
 function planPackage(
   workbook: Workbook,
   sheets: readonly Worksheet[],
   flushed: InternalWriteOptions['flushed'],
+  markup: PackageMarkupEdit | undefined,
 ): PackagePlan {
   // Anchored images share workbook-wide media: every image a sheet references becomes one media part,
   // addressed by a global number. Resolved before the sheet loop so a drawing's embeds can target it.
@@ -526,6 +581,8 @@ function planPackage(
     media.parts.length,
     generatedPivotCount,
     pictures,
+    keptLegacyDrawings(sheets, markup),
+    [...(markup?.sheets.values() ?? [])].flatMap((sheet) => [...sheet.tables.values()]),
   );
 
   // The part numbers that are global across the workbook (tables, drawings, pivots) run through one
@@ -533,7 +590,15 @@ function planPackage(
   // shared state is in the signature instead of being three `let`s a callback happens to close over.
   const numbering: PartNumbering = {table: 0, drawing: 0, pivot: 0};
   const perSheet = sheets.map((sheet, index) =>
-    planSheet({sheet, index, media, preserved, numbering, flushed: flushed?.get(sheet)}),
+    planSheet({
+      sheet,
+      index,
+      media,
+      preserved,
+      markup: markup?.sheets.get(sheet),
+      numbering,
+      flushed: flushed?.get(sheet),
+    }),
   );
 
   return {
@@ -561,18 +626,24 @@ function serialiseSheets(context: {
   readonly sharedStrings: SharedStringTable | null;
   readonly cellMetadata: WorkbookMetadataTable;
   readonly flushed: InternalWriteOptions['flushed'];
+  readonly markup: PackageMarkupEdit | undefined;
 }): string[] {
-  const {workbook, sheets, plan, styles, sharedStrings, cellMetadata, flushed} = context;
+  const {workbook, sheets, plan, styles, sharedStrings, cellMetadata, flushed, markup} = context;
   return sheets.map((sheet, i) => {
     const sheetPlan = plan.perSheet[i] as SheetPlan;
-    return restoreWorksheetXml(
+    const relationshipIds = new Map(
+      sheetPlan.preservedRefs.flatMap((ref): [string, string][] =>
+        ref.sourceRelationshipId ? [[ref.sourceRelationshipId, ref.relId]] : [],
+      ),
+    );
+    const xml = restoreWorksheetXml(
       appendSparklineXml(
         cellImageMetadata(
           worksheetXml({
             sheet,
             tables: sheetPlan.tables,
             styles,
-            references: resolveSheetReferences(sheetPlan),
+            references: resolveSheetReferences(sheetPlan, sheet[INTERNAL].preservedXml),
             hyperlinks: sheetPlan.hyperlinks,
             sharedStrings,
             cellMetadata,
@@ -590,12 +661,12 @@ function serialiseSheets(context: {
         sheet.sparklineGroups,
       ),
       sheet[INTERNAL].preservedXml,
-      new Map(
-        sheetPlan.preservedRefs.flatMap((ref) =>
-          ref.sourceRelationshipId ? [[ref.sourceRelationshipId, ref.relId]] : [],
-        ),
-      ),
+      relationshipIds,
     );
+    const edit = markup?.sheets.get(sheet);
+    return edit === undefined
+      ? xml
+      : applySheetMarkup(xml, edit, (style) => styles.styleId(style), relationshipIds);
   });
 }
 
@@ -614,8 +685,9 @@ function emitPackageParts(context: {
   readonly sharedStrings: SharedStringTable | null;
   readonly cellMetadata: WorkbookMetadataTable;
   readonly sheetXml: readonly string[];
+  readonly markup: PackageMarkupEdit | undefined;
 }): Record<string, Uint8Array> {
-  const {workbook, sheets, plan, styles, sharedStrings, cellMetadata, sheetXml} = context;
+  const {workbook, sheets, plan, styles, sharedStrings, cellMetadata, sheetXml, markup} = context;
   const {media, preserved, perSheet, allTables, allPivots} = plan;
 
   // The pool is filled only once every sheet is serialised. Emit the part (and its rel + content
@@ -673,7 +745,7 @@ function emitPackageParts(context: {
   files.add(relsPathFor(''), strToU8(relsPartXml(planRootRelationships(preserved.root))));
   files.add(CORE_PROPS_PART, strToU8(corePropsXml(workbook.properties)));
   files.add(APP_PROPS_PART, strToU8(appPropsXml(workbook.properties)));
-  files.add(WORKBOOK_PART, strToU8(workbookXml(workbook, workbookRels, allPivots)));
+  files.add(WORKBOOK_PART, strToU8(workbookXml(workbook, workbookRels, allPivots, markup)));
   files.add(relsPathFor(WORKBOOK_PART), strToU8(relsPartXml(workbookRels.relationships)));
   files.add(STYLES_PART, strToU8(styles.toXml()));
   // A theme read from a source package is emitted through the preserved-part path, closure and all,
@@ -707,10 +779,41 @@ function emitPackageParts(context: {
   emitSheetParts(files, perSheet, sheetXml, (id) => workbook.getPerson(id));
   // Sheet by sheet, which is the order `allTables` lists them in, because a table's formulas resolve a
   // bare name against the names its own sheet can see.
+  // A table a merge left alone is its source's part, id included: a slicer names its table by it.
+  const keptTable = (index: number, table: Table): TableMarkup | undefined => {
+    const sheet = sheets[index];
+    return sheet && markup?.sheets.get(sheet)?.tables.get(table.name.toLowerCase());
+  };
+  const tableIds = new Set(
+    perSheet.flatMap(({tables}, index) =>
+      tables.flatMap(({table}) => keptTable(index, table)?.id ?? []),
+    ),
+  );
+  const nextTableId = (number: number): number => {
+    let id = number;
+    while (tableIds.has(id)) id++;
+    tableIds.add(id);
+    return id;
+  };
   perSheet.forEach(({tables}, index) => {
     const formulaNames = formulaNamesInScope(workbook.definedNames, sheets[index]?.name);
     for (const {table, number} of tables) {
-      files.add(tablePart(number), strToU8(tableXml(table, number, formulaNames)));
+      const kept = keptTable(index, table);
+      const path = tablePart(number);
+      files.add(path, strToU8(kept?.xml ?? tableXml(table, nextTableId(number), formulaNames)));
+      if (kept !== undefined && kept.relationships.length > 0)
+        files.add(
+          relsPathFor(path),
+          strToU8(
+            relsPartXml(
+              kept.relationships.map(({id, type, entryPath}) => ({
+                id,
+                type,
+                target: relativePartPath(path, preserved.pathOf(entryPath)),
+              })),
+            ),
+          ),
+        );
     }
   });
   emitPivotParts(files, allPivots);
@@ -752,7 +855,7 @@ export function buildPackageParts(
   const styles = options.styles ?? createStyleRegistry(workbook);
   const cellMetadata = options.cellMetadata ?? new WorkbookMetadataTable();
 
-  const plan = planPackage(workbook, sheets, options.flushed);
+  const plan = planPackage(workbook, sheets, options.flushed, options.markup);
   const sheetXml = serialiseSheets({
     workbook,
     sheets,
@@ -761,6 +864,7 @@ export function buildPackageParts(
     sharedStrings,
     cellMetadata,
     flushed: options.flushed,
+    markup: options.markup,
   });
   const parts = emitPackageParts({
     workbook,
@@ -770,11 +874,12 @@ export function buildPackageParts(
     sharedStrings,
     cellMetadata,
     sheetXml,
+    markup: options.markup,
   });
   appendChartParts(parts, sheets, workbook, options.chartCacheDiagnostics);
   appendCellImageParts(parts, cellMetadata, plan.media);
   appendCheckboxParts(parts, sheets);
-  appendChartSheets(parts, sheets);
+  appendChartSheets(parts, sheets, options.markup);
   return parts;
 }
 
@@ -846,8 +951,12 @@ function emitSheetParts(
       files.add(relsPathFor(drawingPath), strToU8(relsPartXml(drawing.relationships)));
     }
     if (comments !== null) {
-      files.add(commentsPart(comments.number), strToU8(commentsXml(comments.comments)));
-      files.add(vmlDrawingPart(comments.number), strToU8(vmlDrawingXml(comments.comments)));
+      files.add(
+        commentsPart(comments.number),
+        strToU8(comments.source ?? commentsXml(comments.comments)),
+      );
+      if (comments.vmlRelId !== undefined)
+        files.add(vmlDrawingPart(comments.number), strToU8(vmlDrawingXml(comments.comments)));
     }
     if (threadedComments !== null) {
       files.add(

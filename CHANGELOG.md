@@ -12,6 +12,37 @@ ExcelJS-to-`ts-xlsx` rewrite, is recorded in `git log` and the [ADR series](docs
 
 ## [Unreleased]
 
+### Fixed
+
+- **`mergeXlsxEdits` refused a workbook with a chart sheet whose chart the model does not read.** A 3-D
+  chart is one. The sheet now keeps its drawing whole, and a chart sheet keeps its zoom, print settings,
+  protection and tab colour.
+- **`mergeXlsxEdits` reset what the model holds only in part, although nothing about it had changed.** The
+  default row height and column width, the view's zoom, mode and selections, printer resolution, copies and
+  page numbers, header and footer flags, sheet and window properties, automatic column widths and row
+  heights, the format of blank rows, a link's shown text, conditional formats, validations, sparklines,
+  filters, tables, notes and pictures are now the source's own markup wherever the editor left them alone,
+  and an edit is applied to that markup. Sheets keep their ids, which slicers name them by.
+- **Form controls and embedded objects lost the drawing their shapes are in.** The sheet's VML part is kept
+  with them beside the boxes of its notes, and an object's picture is no longer taken for the sheet's
+  background.
+- **A shape or picture linked to a place in the workbook lost its link's relationship** in a drawing kept
+  whole, which left the drawing citing an id nothing declares.
+- **A differential style offered in two forms under `mc:AlternateContent` counted twice**, which moved every
+  style after it.
+- **A cell set back to General in a named style with another format took the style's format**, so a plain
+  number in a percent style became a percentage. A fill or border set back to none is read as none.
+- **A plain cell in a formatted column took the column's format on a write**, a white cell in a shaded column
+  its shade and a number under a date format a date.
+- **A date or time was written back rounded to the millisecond, and serial 60 as 59.** One nobody changed is
+  now written as the number the file held.
+- **A workbook with tens of thousands of defined names took minutes to write.**
+- **Slicer and timeline styles, held in the extension list of the styles part, were dropped.**
+- **The slicers of a table were registered twice**, once in their own list and once in a pivot table's.
+- **A table with alternative text was not read**, and a write left it out.
+- **A workbook whose shared formula sits right of or below a cell that uses it could be read and not
+  written.** Excel writes such files. The cell now holds the formula itself.
+
 ### Changed
 
 - The default branch is now `main`. Package-affecting pushes publish a gated prerelease under the

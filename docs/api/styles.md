@@ -93,10 +93,10 @@ type BorderStyle =
 
 <sub>type</sub>
 
-Everything a cell's *formatting* is, which is the six [`CellStyle`](./styles.md#cellstyle) facets plus two that only a
-cell can carry: the quote-prefix flag and the link to a named cell style.
+Everything a cell's *formatting* is, which is the six [`CellStyle`](./styles.md#cellstyle) facets plus those only a cell
+can carry: the quote-prefix flag, the link to a named cell style, and the column format it does without.
 
-The two extras are on the cell's `xf` record exactly as the six are, and are written and read back
+The first two extras are on the cell's `xf` record exactly as the six are, and are written and read back
 exactly as the six are, but they sat outside the tuple, so every copy path driven by the tuple
 dropped them: a splice, a `duplicateRow`, or a `dst.model = src.model` turned a leading-apostrophe
 text cell back into an unprefixed one. That is the merge-loss the tuple exists to make impossible,
@@ -107,6 +107,7 @@ so they join it. Callers that mean "the six shared facets" (a column default, a 
 type CellContent = CellStyle & {
   quotePrefix?: boolean | undefined;
   [NAMED_STYLE_ID]?: number | undefined;
+  [COLUMN_FORMAT]?: Readonly<CellStyle> | undefined;
 };
 ```
 

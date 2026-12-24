@@ -222,6 +222,7 @@ const FOUND_BY_TYPE: ReadonlySet<string> = new Set([
   'threadedComment',
   'pivotTable',
   'pivotCacheDefinition',
+  'queryTable',
   'vbaProject',
   'chartStyle',
   'chartColorStyle',
