@@ -20,7 +20,7 @@ import {drawingAnchorXml} from './drawing-anchor.ts';
 import {DRAWINGML_NS, XDR_NS} from './namespaces.ts';
 import {RelationshipLedger} from './package-plan.ts';
 import {splicePreservedPart} from './preserved-splices.ts';
-import {shapeAnchors} from './shape-xml.ts';
+import {shapeAnchors, shapeSourceIds} from './shape-xml.ts';
 
 const CHART_REL = `${RELATIONSHIPS_NS}/chart`;
 const DRAWING_REL = `${RELATIONSHIPS_NS}/drawing`;
@@ -294,18 +294,11 @@ export function appendChartParts(
     }
     const drawingTree = xmlTree(drawingXml);
     const removedShapes = new Set(sheet[INTERNAL].removedShapeIds);
-    const sourceId = (anchor: XmlNode): string | undefined => {
-      const body = xmlChild(anchor, 'sp') ?? xmlChild(anchor, 'cxnSp') ?? xmlChild(anchor, 'grpSp');
-      return xmlChild(body ? xmlChildren(body)[0] : undefined, 'cNvPr')?.attrs.id;
-    };
+    const sourceIds = shapeSourceIds(drawingTree);
     drawingTree.children = drawingTree.children.filter(
-      (child) => typeof child === 'string' || !removedShapes.has(sourceId(child) ?? ''),
+      (child) => typeof child === 'string' || !removedShapes.has(sourceIds.get(child) ?? ''),
     );
-    const anchors = new Map(
-      xmlChildren(drawingTree)
-        .reverse()
-        .map((anchor) => [sourceId(anchor), anchor]),
-    );
+    const anchors = new Map([...sourceIds].map(([anchor, id]) => [id, anchor]));
     const replacements = new Map<XmlNode, XmlNode>();
     const fresh: XmlNode[] = [];
     for (const shape of sheet.shapes) {

@@ -83,17 +83,29 @@ export function shapeAnchors(
   return [xmlTree(drawingAnchorXml(shape.anchor, body))];
 }
 
+/**
+ * What each shape of a drawing is known by, which is its id. Files exist with several shapes of one id, or
+ * without any, and those are told apart by their order.
+ */
+export function shapeSourceIds(drawing: XmlNode): Map<XmlNode, string> {
+  const seen = new Map<string, number>(),
+    ids = new Map<XmlNode, string>();
+  for (const anchor of xmlChildren(drawing)) {
+    const body = xmlChild(anchor, 'sp') ?? xmlChild(anchor, 'cxnSp') ?? xmlChild(anchor, 'grpSp');
+    if (body === undefined) continue;
+    const id = xmlChild(xmlChildren(body)[0], 'cNvPr')?.attrs.id ?? '';
+    const count = (seen.get(id) ?? 0) + 1;
+    seen.set(id, count);
+    ids.set(anchor, id !== '' && count === 1 ? id : `${id}#${count}`);
+  }
+  return ids;
+}
+
 /** Opaque imported shape anchors stay attached to their original drawing object identity. */
 export function importedShapes(xml: string): WorksheetShape[] {
   const root = xmlTree(xml);
-  return xmlChildren(root)
-    .filter((anchor) => ['sp', 'cxnSp', 'grpSp'].some((name) => xmlChild(anchor, name)))
-    .map((anchor) => {
-      const body = xmlChild(anchor, 'sp') ?? xmlChild(anchor, 'cxnSp') ?? xmlChild(anchor, 'grpSp');
-      const nv = body ? xmlChildren(body)[0] : undefined,
-        id = xmlChild(nv, 'cNvPr')?.attrs.id;
-      const owned = structuredClone(anchor);
-      Object.assign(owned.attrs, root.attrs);
-      return {kind: 'xml', xml: xmlSerialize(owned), ...(id ? {sourceId: id} : {})};
-    });
+  return [...shapeSourceIds(root)].map(([anchor, sourceId]) => {
+    const attrs = {...anchor.attrs, ...root.attrs};
+    return {kind: 'xml', xml: xmlSerialize({...anchor, attrs}), sourceId};
+  });
 }

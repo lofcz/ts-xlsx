@@ -33,14 +33,15 @@ import {verdict} from './verdict.ts';
 const DIST = join(ROOT, 'dist');
 // Chart import, chartEx, native drawing/metadata features and editor-preserving merges add
 // about 100 KB to the codec. The model and streaming entry still exclude the reader.
-const TOTAL_BUDGET_BYTES = 910 * 1024;
+// Merging a sheet by its markup and a drawing object by object adds about 45 KB more to the same closures.
+const TOTAL_BUDGET_BYTES = 960 * 1024;
 
 // Roughly a tenth of headroom over the measured closure, per entry: enough that ordinary growth is
 // not a chore, tight enough that a whole codec crossing a boundary cannot hide inside it.
 const ENTRY_BUDGETS_KB: Readonly<Record<string, number>> = {
-  '.': 900,
+  '.': 950,
   './core': 300,
-  './xlsx': 880,
+  './xlsx': 930,
   './xlsb': 420,
   './csv': 305,
   // The streaming writer and the write half it rides on, and nothing of the reader: a jump here is

@@ -1,4 +1,5 @@
 import type {WorksheetChart} from '../../core/chart.ts';
+import {type ImageAnchor, isOneCellAnchor} from '../../core/image.ts';
 import {COLUMN_FORMAT, INTERNAL, NAMED_STYLE_ID, PLAIN_FACETS} from '../../core/internal.ts';
 import {modelEqual, patchKeyed, patchModel} from '../../core/model-patch.ts';
 import {pickStyleFacets} from '../../core/style.ts';
@@ -7,9 +8,10 @@ import type {Workbook} from '../../core/workbook.ts';
 import type {Worksheet} from '../../core/worksheet.ts';
 import {AuthoringError} from '../../errors.ts';
 import {mergeXml} from '../../xml/xml-merge.ts';
-import {xmlChildren, xmlSerialize, xmlTree} from '../../xml/xml-tree.ts';
+import {xmlSerialize, xmlTree} from '../../xml/xml-tree.ts';
 import {lacksFacetOf} from '../style/xf-style.ts';
-import {mergeDrawingPictures} from './merge-pictures.ts';
+import {type ObjectTraits, pairObjects, pairRendered} from './match-objects.ts';
+import {adoptParts, mergeChartAnchor, mergeDrawings, PartNames} from './merge-drawings.ts';
 import {hasGridContent} from './package-plan.ts';
 import {readPackage} from './read.ts';
 import {
@@ -51,32 +53,46 @@ export interface MergeXlsxEditsResult {
   readonly diagnostics: readonly FidelityDiagnostic[];
 }
 
+const placeOf = (anchor: ImageAnchor): string =>
+  (isOneCellAnchor(anchor)
+    ? [anchor.from.col, anchor.from.row, anchor.ext.cx, anchor.ext.cy]
+    : [anchor.from.col, anchor.from.row, anchor.to.col, anchor.to.row]
+  ).join(' ');
+
 function mergeCharts(source: Worksheet, baseline: Worksheet, edited: Worksheet): WorksheetChart[] {
   const originals = source.charts,
     before = baseline.charts,
     after = edited.charts;
   if (modelEqual(before, after)) return [...originals];
-  const identity = (chart: WorksheetChart) =>
-    chart.kind === 'chart' ? chart.source?.name : chart.part.name;
+  const traits = (chart: WorksheetChart): ObjectTraits =>
+    chart.kind === 'chart'
+      ? {
+          id: undefined,
+          name: chart.source?.name,
+          kind: chart.options.type,
+          content: chart.source?.xml ?? '',
+          place: placeOf(chart.anchor),
+          text: chart.options.title ?? '',
+        }
+      : {
+          id: undefined,
+          name: chart.part.name,
+          kind: '',
+          content: chart.part.xml,
+          place: placeOf(chart.anchor),
+          text: '',
+        };
+  const previousTraits = before.map(traits);
   const available = new Set(originals);
   const matched = new Map<WorksheetChart, WorksheetChart>();
-  for (const previous of before) {
-    const original =
-      [...available].find((item) => identity(item) === identity(previous)) ??
-      [...available].find(
-        (item) =>
-          item.kind === 'chart' &&
-          previous.kind === 'chart' &&
-          item.options.title === previous.options.title &&
-          item.options.type === previous.options.type,
-      ) ??
-      (originals.length === before.length ? originals[before.indexOf(previous)] : undefined);
-    if (original && available.delete(original)) matched.set(previous, original);
+  for (const [index, origin] of pairRendered(originals.map(traits), previousTraits)) {
+    const previous = before[index],
+      original = originals[origin];
+    if (previous && original && available.delete(original)) matched.set(previous, original);
   }
-  const used = new Set<WorksheetChart>();
-  const result = after.flatMap((next): WorksheetChart[] => {
-    const previous = before.find((item) => !used.has(item) && identity(item) === identity(next));
-    if (previous) used.add(previous);
+  const origins = pairObjects(previousTraits, after.map(traits));
+  const result = after.flatMap((next, index): WorksheetChart[] => {
+    const previous = before[origins.get(index) ?? -1];
     const original = previous && matched.get(previous);
     // A chart of a kind only the editor reads is still in the source's drawing, as it was.
     if (previous && !original && modelEqual(previous, next)) return [];
@@ -96,7 +112,7 @@ function mergeCharts(source: Worksheet, baseline: Worksheet, edited: Worksheet):
           ...original,
           ...(original.source && editedXml ? {source: {...original.source, editedXml}} : {}),
           options: patchModel(original.options, previous.options, next.options) ?? next.options,
-          anchor: patchModel(original.anchor, previous.anchor, next.anchor) ?? next.anchor,
+          anchor: mergeChartAnchor(original.anchor, previous.anchor, next.anchor),
         },
       ];
     }
@@ -145,6 +161,7 @@ function mergeSheet(
   before: Workbook,
   after: Workbook,
   diagnostics: FidelityDiagnostic[],
+  partNames: PartNames,
 ): KeptMarkup {
   if (
     (baseline.rowCount !== edited.rowCount || baseline.columnCount !== edited.columnCount) &&
@@ -227,66 +244,6 @@ function mergeSheet(
   }
   const merged = patchModel(current, previous, next) ?? next;
   const charts = mergeCharts(source, baseline, edited);
-  const shapeNodes = (xml: string) => {
-    const nodes: ReturnType<typeof xmlTree>[] = [];
-    const walk = (node: ReturnType<typeof xmlTree>) => {
-      if (node.name.split(':').at(-1) === 'cNvPr') nodes.push(node);
-      for (const child of xmlChildren(node)) walk(child);
-    };
-    const root = xmlTree(xml);
-    walk(root);
-    return {root, nodes};
-  };
-  type Shape = (typeof merged.shapes)[number];
-  const shapeKeys = new Map<Shape, string | undefined>();
-  const shapeKey = (shape: Shape): string | undefined => {
-    if (!shapeKeys.has(shape))
-      shapeKeys.set(
-        shape,
-        shape.kind === 'xml' ? shapeNodes(shape.xml).nodes[0]?.attrs.name : shape.options.name,
-      );
-    return shapeKeys.get(shape);
-  };
-  const unseen = new Set(current.shapes);
-  const unseenByKey = new Map<string | undefined, Shape[]>();
-  for (const shape of current.shapes) {
-    const named = unseenByKey.get(shapeKey(shape));
-    if (named === undefined) unseenByKey.set(shapeKey(shape), [shape]);
-    else named.push(shape);
-  }
-  const previousByKey = new Map(
-    [...previous.shapes].reverse().map((item) => [shapeKey(item), item]),
-  );
-  const originalByPrevious = new Map(
-    previous.shapes.map((shape, index) => {
-      const originalShape =
-        unseenByKey.get(shapeKey(shape))?.find((item) => unseen.has(item)) ??
-        (current.shapes.length === previous.shapes.length ? current.shapes[index] : undefined);
-      if (originalShape) unseen.delete(originalShape);
-      return [shapeKey(shape), originalShape];
-    }),
-  );
-  const shapes = next.shapes.map((shape) => {
-    const old = previousByKey.get(shapeKey(shape)),
-      originalShape = originalByPrevious.get(shapeKey(shape));
-    if (shape.kind !== 'xml' || old?.kind !== 'xml' || originalShape?.kind !== 'xml')
-      return shape.kind === 'xml' ? {kind: 'xml' as const, xml: shape.xml} : shape;
-    const originalTree = shapeNodes(originalShape.xml),
-      oldTree = shapeNodes(old.xml),
-      nextTree = shapeNodes(shape.xml);
-    for (const [index, node] of originalTree.nodes.entries()) {
-      const a = oldTree.nodes[index],
-        b = nextTree.nodes[index];
-      if (a && node.attrs.id) a.attrs.id = node.attrs.id;
-      if (b && node.attrs.id) b.attrs.id = node.attrs.id;
-    }
-    return {
-      ...originalShape,
-      xml: xmlSerialize(mergeXml(originalTree.root, oldTree.root, nextTree.root)),
-      modified: !modelEqual(old, shape),
-    };
-  });
-  shapes.push(...unseen);
   const remapStyles = <T>(value: T): T => {
     if (Array.isArray(value)) return value.map(remapStyles) as T;
     if (!value || typeof value !== 'object') return value;
@@ -327,7 +284,16 @@ function mergeSheet(
     ...current.tables.filter((table) => keptTables.has(tableKey(table))),
     ...next.tables.filter((table) => !keptTables.has(tableKey(table))).map(remapStyles),
   ];
-  source.model = {...merged, cells, rows, columns, charts, shapes, conditionalFormattings, tables};
+  source.model = {
+    ...merged,
+    cells,
+    rows,
+    columns,
+    charts,
+    shapes: current.shapes,
+    conditionalFormattings,
+    tables,
+  };
   // A chart sheet has one chart. One the source holds in a kind the model does not read gives way to the
   // editor's, which cannot be put beside it.
   if (source.kind === 'chartsheet' && charts.length > 0 && current.charts.length === 0)
@@ -357,13 +323,7 @@ function mergeSheet(
         original.addImage({buffer: afterBackground.data, extension: afterBackground.extension}),
       );
   }
-  if (mergeDrawingPictures(source, baseline, edited, original, before, after))
-    diagnostics.push({
-      code: 'drawing-replaced',
-      sheet: source.name,
-      message:
-        'Picture edits replaced picture anchors the editor did not fully expose; charts and shapes were retained.',
-    });
+  mergeDrawings(source, baseline, edited, original, before, after, partNames);
   // Content added to a dialog sheet, which the editor shows as a grid, needs a worksheet to be in.
   if (source.kind === 'dialogsheet' && hasGridContent(source)) {
     source.kind = 'worksheet';
@@ -464,7 +424,8 @@ export function mergeXlsxEdits(
   const markup = new Map<Worksheet, SheetMarkupEdit>();
   const diagnostics: FidelityDiagnostic[] = [],
     ordered: Worksheet[] = [],
-    names = new Set<string>();
+    names = new Set<string>(),
+    partNames = new PartNames();
   const sources = new Map(original.worksheets.map((sheet) => [sheet.name.toLowerCase(), sheet]));
   for (const person of after.persons)
     if (!original.getPerson(person.id)) original.addPerson(person);
@@ -479,7 +440,16 @@ export function mergeXlsxEdits(
       throw new AuthoringError('an original sheet cannot be mapped twice');
     const editedMarkup = afterMarkup.sheets.get(edited);
     if (source && baseline) {
-      const kept = mergeSheet(source, baseline, edited, original, before, after, diagnostics);
+      const kept = mergeSheet(
+        source,
+        baseline,
+        edited,
+        original,
+        before,
+        after,
+        diagnostics,
+        partNames,
+      );
       const own = originalMarkup.sheets.get(source);
       if (own)
         markup.set(
@@ -490,13 +460,16 @@ export function mergeXlsxEdits(
       let temporary = `Imported ${original.worksheets.length + 1}`;
       while (original.getWorksheet(temporary)) temporary += 'x';
       source = original.addWorksheet(temporary);
-      source[INTERNAL].dialog = edited[INTERNAL].dialog;
+      const {dialog, legacyDrawing} = edited[INTERNAL];
+      source[INTERNAL].dialog = dialog && adoptParts(dialog, partNames);
       source.model = edited.model;
       source[INTERNAL].preservedXml.push(...edited[INTERNAL].preservedXml);
-      source[INTERNAL].legacyDrawing = edited[INTERNAL].legacyDrawing;
+      source[INTERNAL].legacyDrawing = legacyDrawing && adoptParts(legacyDrawing, partNames);
       if (editedMarkup) markup.set(source, newSheetMarkup(editedMarkup));
       original.importImages(source, after.exportImages(edited));
-      source[INTERNAL].replacePreservedReferences(edited.preservedReferences);
+      source[INTERNAL].replacePreservedReferences(
+        edited.preservedReferences.map((reference) => adoptParts(reference, partNames)),
+      );
       source[INTERNAL].restoreCharts(edited.charts);
       source[INTERNAL].restoreCommentThreads(edited.commentThreads);
       for (const image of edited.cellImages) {

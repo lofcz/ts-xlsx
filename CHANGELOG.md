@@ -20,6 +20,16 @@ ExcelJS-to-`ts-xlsx` rewrite, is recorded in `git log` and the [ADR series](docs
 
 ### Fixed
 
+- **`mergeXlsxEdits` lost all but one of the shapes that share a name**, as copies made in Excel do, although
+  nothing had been edited. Shapes, connectors, groups with their members, pictures and charts are now told
+  apart by what they are, where they lie and their order, and by their ids where the editor keeps those.
+- **A shape or chart moved by an editor that anchors it in another way was written with a place Excel repairs**,
+  with both an extent and an end. The editor's place is taken whole.
+- **`mergeXlsxEdits` replaced every picture of a sheet when one was changed**, without the effects of the others
+  and without those the editor did not show. Pictures are merged one by one.
+- **A sheet added by the editor could show the drawing of another sheet, and a picture added to one sheet that
+  of another**, when their parts had the same name.
+- **Shapes sharing an id were written once, and shapes without an id twice.**
 - **A dialog sheet came back as an empty worksheet.** It is written as the dialog sheet it was, with its
   controls. `mergeXlsxEdits` also keeps a dialog or chart sheet the editor could not show, in its place,
   where it was deleted before, and turns a dialog sheet into a worksheet only when cells or objects were added

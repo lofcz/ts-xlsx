@@ -4,7 +4,8 @@ import {xmlChildren, type XmlNode} from './xml-tree.ts';
 const ownText = (node: XmlNode): string =>
   node.children.filter((child) => typeof child === 'string').join('');
 
-function sameXml(a: XmlNode, b: XmlNode): boolean {
+/** Whether two elements say the same, in whatever order their attributes come. */
+export function sameXml(a: XmlNode, b: XmlNode): boolean {
   if (a === b) return true;
   const keys = Object.keys(a.attrs);
   if (a.name !== b.name || keys.length !== Object.keys(b.attrs).length) return false;
