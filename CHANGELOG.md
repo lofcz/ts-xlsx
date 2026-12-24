@@ -12,8 +12,23 @@ ExcelJS-to-`ts-xlsx` rewrite, is recorded in `git log` and the [ADR series](docs
 
 ## [Unreleased]
 
+### Added
+
+- **`alwaysCalculate` on formula values**, the `ca` flag Excel sets on a formula it recalculates every time.
+  It was dropped on read. A merge keeps it for as long as the formula's text is the same.
+- **`Worksheet.kind` can be `'dialogsheet'`** for a dialog sheet read from a file.
+
 ### Fixed
 
+- **A dialog sheet came back as an empty worksheet.** It is written as the dialog sheet it was, with its
+  controls. `mergeXlsxEdits` also keeps a dialog or chart sheet the editor could not show, in its place,
+  where it was deleted before, and turns a dialog sheet into a worksheet only when cells or objects were added
+  to it.
+- **`mergeXlsxEdits` opened the merged workbook on the wrong sheet** when the editor showed fewer sheets than
+  the source has.
+- **`xl/richData/rdRichValueTypes.xml` was dropped** from a workbook that has rich values.
+- **A cell with no fill or border inside a named style that has one took it back on the second round trip.** A
+  merge did the same to a cell whose fill or border the editor had cleared.
 - **`mergeXlsxEdits` refused a workbook with a chart sheet whose chart the model does not read.** A 3-D
   chart is one. The sheet now keeps its drawing whole, and a chart sheet keeps its zoom, print settings,
   protection and tab colour.
@@ -973,7 +988,7 @@ right. But the version number will not warn you the way it is supposed to, so th
   blamed the caller.
 
 - **`workbook.properties.created` set to an Invalid Date threw a bare `RangeError: Invalid time
-value`**, naming neither the property nor the document; a year outside 0000-9999 did not throw at
+  value`**, naming neither the property nor the document; a year outside 0000-9999 did not throw at
   all and wrote a timestamp no `dcterms:W3CDTF` admits.
 
 - **The CSV writer accepted a delimiter the CSV reader refuses.** `{delimiter: '||'}` produced text
@@ -1097,7 +1112,7 @@ changes. Everything else here is a fix or an internal change.
 - **An unregistered image id is refused once, with a message naming the sheet and the role.** Two
   places checked it, and the one that could actually fire carried the worse message: "a worksheet
   anchors image id 999", which named neither. It now reads `sheet "Sales" anchors image id 999,
-which is not registered on the workbook`, or `sets background image id 999` for the other role.
+  which is not registered on the workbook`, or `sets background image id 999` for the other role.
 
 - **`StreamedSheetReader.merges` hands back a copy, as its sibling `hiddenColumns` already did.**
   Beyond the ownership question, `rows()` assigns a fresh array at the start of each iteration, so
@@ -1219,7 +1234,7 @@ Everything else here is a fix or an internal change. The sections below carry th
 
 - **A conditional-formatting block with no rules is omitted rather than emitted empty.**
   `CT_ConditionalFormatting` requires at least one `<cfRule>`, so `addConditionalFormatting({ref,
-rules: []})` used to write a schema-invalid element.
+  rules: []})` used to write a schema-invalid element.
 - **A non-finite row `outlineLevel` no longer hangs the writer.** The scan that derives which
   summary rows terminate a fully-collapsed group walks outward comparing outline levels; against
   `-Infinity` every comparison held, so the walk ran off the sheet and never returned. It is now
@@ -1232,7 +1247,7 @@ place where the library was quietly doing the wrong thing and the honest fix is 
 caller.
 
 - **Seven scalar-validation throws became native errors.** `catch (e) { if (e instanceof
-XlsxError) }` no longer catches them. See _Changed_, first entry, for the table.
+  XlsxError) }` no longer catches them. See _Changed_, first entry, for the table.
 - **`Workbook.authoredThemeXml()` is now the `Workbook.themeOverrides` getter,** and
   `parseThemeColorScheme` moved from the `/core` subpath to `/xlsx`. The package root is
   unaffected either way.
@@ -1294,7 +1309,7 @@ the seven-character literal.
   it is read, leaving the rest of the sheet view intact.
 
 - **A `<col>` span wider than the sheet no longer hangs the reader.** `<col min="1"
-max="99999999"/>` is one line of XML that named more columns than the format has, and the
+  max="99999999"/>` is one line of XML that named more columns than the format has, and the
   buffered reader walked it verbatim: roughly 16.7 million column records, twenty-five seconds,
   and then `RangeError: Map maximum size exceeded`. A denial of service on a one-line input.
   The span is now clamped to the last real column and an element wholly outside the grid is
@@ -1400,7 +1415,7 @@ max="99999999"/>` is one line of XML that named more columns than the format has
   taxonomy draws the line explicitly: one argument out of range, unparseable, or the wrong type is
   a native `RangeError`/`SyntaxError`/`TypeError`, and `AuthoringError` starts where a _composite_
   is inconsistent. Six sites were on the wrong side of it, so `catch (e) { if (e instanceof
-XlsxError) }` caught some argument mistakes and not others, with no rule a caller could predict.
+  XlsxError) }` caught some argument mistakes and not others, with no rule a caller could predict.
 
   | What                                         | Was              | Now           |
   | -------------------------------------------- | ---------------- | ------------- |
@@ -1592,7 +1607,7 @@ implementation comments addressed to no one.
   So the report never happens, the corpus never gets the case, and the next consumer rediscovers
   the same defect. Three layers answer three different reasons the report dies.
   `skills/ts-xlsx-upstream/` is now in `files`, so `npx skills add
-./node_modules/@shbernal/ts-xlsx` works offline and always matches the installed version. The
+  ./node_modules/@shbernal/ts-xlsx` works offline and always matches the installed version. The
   skill covers triage (is this ours or your file's?) and spends most of its length on reducing a
   failure to a script that _builds its own input_. A spreadsheet in a real project holds
   salaries and customer lists and the tracker is public, so the rule is synthesize or describe in

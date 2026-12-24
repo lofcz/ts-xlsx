@@ -55,7 +55,6 @@ import {
   type StyleLabel,
   type StyleTable,
   type XfDeps,
-  type XfStyle,
 } from '../style/xf-style.ts';
 import {parseColor} from './color-xml.ts';
 import {applyFontChild, type FontDraft} from './font-xml.ts';
@@ -120,7 +119,7 @@ export function parseStyleTable(xml: string): StyleTable {
   const xfStyles: DirectXf[] = [];
   // The named-style layer: <cellStyleXfs> holds the base formats a cell's xfId links to; <cellStyles>
   // labels them by name/builtinId. Parsed in parallel with cellXfs, then zipped and merged below.
-  const namedXfs: XfStyle[] = [];
+  const namedXfs: DirectXf[] = [];
   let cellStyleNames: ReadonlyArray<StyleLabel> = [];
 
   // One streaming pass, but each top-level sub-table drives its own focused sub-parser over the slice

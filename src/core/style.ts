@@ -7,7 +7,7 @@
 import {tokenSet, tokenSetOf} from '../token-set.ts';
 import {type ClonePlan, cloneWith} from './clone.ts';
 import {copyKeyIfPresent} from './containers.ts';
-import {type AssertNever, COLUMN_FORMAT, NAMED_STYLE_ID} from './internal.ts';
+import {type AssertNever, COLUMN_FORMAT, NAMED_STYLE_ID, PLAIN_FACETS} from './internal.ts';
 
 /** Underline can be a plain flag or one of Excel's named underline styles. */
 export type UnderlineStyle =
@@ -549,9 +549,12 @@ const CELL_STYLE_FACET_KEYS: Record<keyof CellStyle, true> = {
 /** The names of the {@link CellStyle} facets, for helpers that copy the tuple facet-by-facet. */
 export const CELL_STYLE_FACETS = Object.keys(CELL_STYLE_FACET_KEYS) as (keyof CellStyle)[];
 
+/** A facet a cell can set back to none against its named style, beside the number format. */
+export type PlainFacet = 'fill' | 'border';
+
 /**
  * Everything a cell's *formatting* is, which is the six {@link CellStyle} facets plus those only a cell
- * can carry: the quote-prefix flag, the link to a named cell style, and the column format it does without.
+ * can carry: the quote-prefix flag, the link to a named cell style, and what of its column and of that style it does without.
  *
  * The first two extras are on the cell's `xf` record exactly as the six are, and are written and read back
  * exactly as the six are, but they sat outside the tuple, so every copy path driven by the tuple
@@ -564,6 +567,7 @@ export type CellContent = CellStyle & {
   quotePrefix?: boolean | undefined;
   [NAMED_STYLE_ID]?: number | undefined;
   [COLUMN_FORMAT]?: Readonly<CellStyle> | undefined;
+  [PLAIN_FACETS]?: readonly PlainFacet[] | undefined;
 };
 
 // One entry per cell-only facet, on the same terms as CELL_STYLE_FACET_KEYS: the Record shape is what
@@ -572,6 +576,7 @@ const CELL_CONTENT_ONLY_KEYS: Record<Exclude<keyof CellContent, keyof CellStyle>
   quotePrefix: true,
   [NAMED_STYLE_ID]: true,
   [COLUMN_FORMAT]: true,
+  [PLAIN_FACETS]: true,
 };
 
 /**

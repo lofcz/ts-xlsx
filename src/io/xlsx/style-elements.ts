@@ -53,6 +53,8 @@ export interface CellFormat {
   // The named-style link (`xfId`) a cellXfs entry carries; 0 = Normal. A cellStyleXfs entry does not
   // itself nest, so it is serialised with this omitted.
   readonly xfId: number;
+  // The facets set back to none against the named style, which the apply flag alone states.
+  readonly plain: string;
 }
 
 // The default xf: no facet, General format, linked to the Normal named style (xfId 0). Shared as the
@@ -66,13 +68,14 @@ export const DEFAULT_FORMAT: CellFormat = {
   protection: '',
   quotePrefix: false,
   xfId: 0,
+  plain: '',
 };
 
 // A stable, collision-free key for a composed format so identical formats intern to one cellXfs entry.
 export function formatSignature(format: CellFormat): string {
   return (
     `fill:${format.fillId}|numFmt:${format.numFmtId}|font:${format.fontId}|border:${format.borderId}|` +
-    `align:${format.alignment}|protect:${format.protection}|quote:${format.quotePrefix}|xfId:${format.xfId}`
+    `align:${format.alignment}|protect:${format.protection}|quote:${format.quotePrefix}|xfId:${format.xfId}|plain:${format.plain}`
   );
 }
 
@@ -101,8 +104,9 @@ export function xfXml(format: CellFormat, xfId: number | null, named?: CellForma
   const formatted = format.numFmtId !== 0 || (named !== undefined && named.numFmtId !== 0);
   const applyNumberFormat = formatted ? ' applyNumberFormat="1"' : '';
   const applyFont = format.fontId !== 0 ? ' applyFont="1"' : '';
-  const applyFill = format.fillId !== 0 ? ' applyFill="1"' : '';
-  const applyBorder = format.borderId !== 0 ? ' applyBorder="1"' : '';
+  const applyFill = format.fillId !== 0 || format.plain.includes('fill') ? ' applyFill="1"' : '';
+  const applyBorder =
+    format.borderId !== 0 || format.plain.includes('border') ? ' applyBorder="1"' : '';
   const applyAlignment = format.alignment !== '' ? ' applyAlignment="1"' : '';
   const applyProtection = format.protection !== '' ? ' applyProtection="1"' : '';
   // `quotePrefix` is a CT_Xf attribute (after xfId, before the apply flags in schema order); it is

@@ -12,7 +12,7 @@
 // (`test/corpus/fixtures/excel-oracle/rich-value-errors.json`); the writer shares one between every
 // cell holding the same error. Excel also saves `xl/richData/rdRichValueTypes.xml`, flags for keys no
 // error has; it opened a package without that part clean and read every error in it back the same, so
-// the writer does not emit it.
+// the writer emits only the part a file came with.
 
 import type {ErrorCode} from '../../core/value.ts';
 import {numInteger} from '../../xml/xml-attrs.ts';

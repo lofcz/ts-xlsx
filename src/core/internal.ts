@@ -40,6 +40,13 @@ export const INTERNAL: unique symbol = Symbol('ts-xlsx codec channel');
 export const NAMED_STYLE_ID: unique symbol = Symbol('ts-xlsx named style link');
 
 /**
+ * Keys what of its named style a `Cell` read from a file sets back to none, a fill or a border. The cell has
+ * no such facet, and neither has one that leaves it to the style, so the difference has to be told apart for
+ * the write.
+ */
+export const PLAIN_FACETS: unique symbol = Symbol('ts-xlsx facets set back to none');
+
+/**
  * Keys the column format a `Cell` read from a file was seen against, held only by a cell that does without
  * some facet of it. A cell an author adds takes from its column whatever it does not state. A cell in a file
  * states its format whole, so the plain cell in a shaded column is plain, and writing it like an authored

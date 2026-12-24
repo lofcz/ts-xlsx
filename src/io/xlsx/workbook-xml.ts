@@ -39,6 +39,7 @@ import {
   pivotCacheRecordsPart,
   pivotTablePart,
   RICH_VALUE_STRUCTURES_PART,
+  RICH_VALUE_TYPES_PART,
   RICH_VALUES_PART,
   SHARED_STRINGS_PART,
   STYLES_PART,
@@ -79,6 +80,7 @@ const CT = {
   sheetMetadata: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheetMetadata+xml',
   richValues: 'application/vnd.ms-excel.rdrichvalue+xml',
   richValueStructures: 'application/vnd.ms-excel.rdrichvaluestructure+xml',
+  richValueTypes: 'application/vnd.ms-excel.rdrichvaluetypes+xml',
 } as const;
 
 // A preserved workbook reference with the relationship id recorded for it (see the writer's
@@ -113,7 +115,8 @@ export interface WorkbookRelPlan {
  * than re-scattering its fields across their own parameter lists.
  */
 export interface ContentTypeInputs {
-  readonly sheetCount: number;
+  /** The numbers of the sheets written as worksheets: a dialog sheet is a preserved part. */
+  readonly worksheetNumbers: readonly number[];
   readonly tables: readonly TablePlan[];
   readonly commentNumbers: readonly number[];
   readonly drawingNumbers: readonly number[];
@@ -127,6 +130,7 @@ export interface ContentTypeInputs {
   readonly hasPersons: boolean;
   readonly hasCellMetadata: boolean;
   readonly hasRichValues: boolean;
+  readonly hasRichValueTypes: boolean;
 }
 
 export function contentTypesXml(inputs: ContentTypeInputs): string {
@@ -206,7 +210,7 @@ function contentTypeOverrides(
   extensionDefaults: ReadonlyMap<string, {extension: string; contentType: string}>,
 ): string {
   const {
-    sheetCount,
+    worksheetNumbers,
     tables,
     drawingNumbers,
     commentNumbers,
@@ -216,6 +220,7 @@ function contentTypeOverrides(
     hasPersons,
     hasCellMetadata,
     hasRichValues,
+    hasRichValueTypes,
     preservedParts,
     preservedWorkbookRefs,
   } = inputs;
@@ -234,7 +239,7 @@ function contentTypeOverrides(
       WORKBOOK_PART,
       isMacroEnabled(preservedWorkbookRefs) ? CT.macroEnabledWorkbook : CT.workbook,
     ),
-    ...Array.from({length: sheetCount}, (_, i) => override(worksheetPart(i + 1), CT.worksheet)),
+    ...worksheetNumbers.map((number) => override(worksheetPart(number), CT.worksheet)),
     ...tables.map(({number}) => override(tablePart(number), CT.table)),
     ...drawingNumbers.map((number) => override(drawingPart(number), CT.drawing)),
     ...commentNumbers.map((number) => override(commentsPart(number), CT.comments)),
@@ -257,6 +262,7 @@ function contentTypeOverrides(
           override(RICH_VALUE_STRUCTURES_PART, CT.richValueStructures),
         ]
       : []),
+    ...(hasRichValueTypes ? [override(RICH_VALUE_TYPES_PART, CT.richValueTypes)] : []),
     override(CORE_PROPS_PART, CT.core),
     override(APP_PROPS_PART, CT.app),
     ...preservedOverrides,

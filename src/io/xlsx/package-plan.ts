@@ -6,7 +6,7 @@ import type {CommentThread} from '../../core/comment-thread.ts';
 import type {WorkbookImage} from '../../core/image.ts';
 import {INTERNAL} from '../../core/internal.ts';
 import type {PivotTable} from '../../core/pivot-table.ts';
-import type {PreservedLegacyDrawing} from '../../core/preserved.ts';
+import type {PreservedDialogSheet, PreservedLegacyDrawing} from '../../core/preserved.ts';
 import type {Table} from '../../core/table.ts';
 import type {Workbook} from '../../core/workbook.ts';
 import type {Worksheet} from '../../core/worksheet.ts';
@@ -385,7 +385,14 @@ export function planPreservedParts(
   // somewhere neither points.
   const theme = workbook.themePart;
   if (theme !== undefined) remap.set(theme.entryPath, THEME_PART_PATH);
+  const dialogs = new Map<string, {active: boolean; reference: PreservedDialogSheet}>();
+  sheets.forEach((sheet, index) => {
+    const reference = dialogOf(sheet);
+    if (reference !== undefined)
+      dialogs.set(reference.entryPath, {active: index === workbook.activeTabIndex, reference});
+  });
   const allReferences = [
+    ...[...dialogs.values()].map((dialog) => dialog.reference),
     ...sheets.flatMap((sheet) => sheet.preservedReferences),
     ...[...legacyDrawings.values()].map((kept) => kept.reference),
     ...tables.flatMap((table) => table.relationships),
@@ -444,6 +451,11 @@ export function planPreservedParts(
       const redraw = redrawn.get(part.path);
       if (redraw !== undefined)
         bytes = new TextEncoder().encode(redraw(new TextDecoder().decode(bytes)));
+      const dialog = dialogs.get(part.path);
+      if (dialog !== undefined)
+        bytes = new TextEncoder().encode(
+          withTabSelected(new TextDecoder().decode(bytes), dialog.active),
+        );
       emitted.set(newPath, {
         path: newPath,
         bytes,
@@ -501,6 +513,44 @@ export function planPreservedParts(
     themeEmitted: theme !== undefined,
     pathOf: (path) => resolveRemapped(remap, path),
   };
+}
+
+/**
+ * The part a dialog sheet is written from, or undefined for any other sheet.
+ *
+ * @throws AuthoringError for one the writer has no part for, or with content a dialog sheet cannot hold.
+ */
+export function dialogOf(sheet: Worksheet): PreservedDialogSheet | undefined {
+  if (sheet.kind !== 'dialogsheet') return undefined;
+  const {dialog} = sheet[INTERNAL];
+  if (dialog === undefined)
+    throw new AuthoringError(
+      `sheet ${quoted(sheet.name)} is a dialog sheet, which only a file it is read from can supply`,
+    );
+  if (hasGridContent(sheet))
+    throw new AuthoringError(
+      `the dialog sheet ${quoted(sheet.name)} holds content of a worksheet; set its kind to 'worksheet' to write it`,
+    );
+  return dialog;
+}
+
+/** Whether a sheet holds what only a worksheet can: rows, or something laid over the grid. */
+export function hasGridContent(sheet: Worksheet): boolean {
+  return (
+    sheet.rowCount > 0 ||
+    [sheet.charts, sheet.shapes, sheet.images, sheet.cellImages, sheet.tables].some(
+      (items) => items.length > 0,
+    )
+  );
+}
+
+// The selected mark of a dialog sheet's view. Two sheets marked open as a group, where an edit to one lands
+// on both, so the mark goes with the workbook's active sheet as it does on a worksheet.
+function withTabSelected(xml: string, active: boolean): string {
+  return xml.replace(/<(?:[\w.-]+:)?sheetView\b[^>]*>/g, (view) => {
+    const plain = view.replace(/\stabSelected\s*=\s*(?:"[^"]*"|'[^']*')/, '');
+    return active ? plain.replace(/^<[\w.:-]+/, (name) => `${name} tabSelected="1"`) : plain;
+  });
 }
 
 /**

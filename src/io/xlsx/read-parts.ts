@@ -71,6 +71,18 @@ function capturePreservedClosure(
   });
 }
 
+/** Take a dialog sheet from the file whole. A part that is not there leaves the sheet an empty worksheet. */
+export function readDialogSheet(
+  context: PackageReadContext,
+  entryPath: string,
+  sheet: Worksheet,
+): void {
+  const parts = capturePreservedClosure(context, entryPath);
+  if (parts === undefined) return;
+  sheet.kind = 'dialogsheet';
+  sheet[INTERNAL].dialog = {entryPath, parts};
+}
+
 // A sheet's comments live in a comments part reached through the sheet's own relationships: the sheet
 // declares a relationship of type `.../comments` whose target resolves (relative to the sheet's
 // directory) to the comments part. A sheet declaring no such relationship simply has none.
@@ -420,6 +432,7 @@ function isPreservedWorkbookRelType(type: string): boolean {
     type,
     'worksheet',
     'chartsheet',
+    'dialogsheet',
     'styles',
     'theme',
     'sharedStrings',

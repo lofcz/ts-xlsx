@@ -33,6 +33,7 @@ import {drawsControls, withNoteBoxes} from './legacy-drawing.ts';
 import {
   type BackgroundPlan,
   type CommentPlan,
+  dialogOf,
   type DrawingPlan,
   type KeptLegacyDrawing,
   type MediaPlan,
@@ -65,6 +66,7 @@ import {
   pivotTablePart,
   printerSettingsPart,
   RICH_VALUE_STRUCTURES_PART,
+  RICH_VALUE_TYPES_PART,
   RICH_VALUES_PART,
   SHARED_STRINGS_PART,
   STYLES_PART,
@@ -447,27 +449,34 @@ function resolveSheetReferences(plan: SheetPlan, preservedXml: readonly string[]
  * workbook body's `<pivotCaches>` registration reads it from there, beside the pivot's `cacheId`.
  */
 function planWorkbookRelationships(context: {
-  readonly sheetCount: number;
+  readonly sheets: readonly Worksheet[];
   readonly hasSharedStrings: boolean;
   readonly hasPersons: boolean;
   readonly hasCellMetadata: boolean;
   readonly hasRichValues: boolean;
+  readonly hasRichValueTypes: boolean;
+  readonly pathOf: PreservedPlan['pathOf'];
   readonly preservedWorkbook: readonly PreservedWorkbookReferencePlan[];
   readonly pivots: readonly PivotPlan[];
 }): WorkbookRelPlan {
   const {
-    sheetCount,
+    sheets,
     hasSharedStrings,
     hasPersons,
     hasCellMetadata,
     hasRichValues,
+    hasRichValueTypes,
+    pathOf,
     preservedWorkbook,
     pivots,
   } = context;
   const rels = new RelationshipLedger(WORKBOOK_PART);
-  const sheetRelIds = Array.from({length: sheetCount}, (_, i) =>
-    rels.add(REL.worksheet, worksheetPart(i + 1)),
-  );
+  const sheetRelIds = sheets.map((sheet, i) => {
+    const dialog = dialogOf(sheet);
+    return dialog === undefined
+      ? rels.add(REL.worksheet, worksheetPart(i + 1))
+      : rels.add(REL.dialogsheet, pathOf(dialog.entryPath));
+  });
   rels.add(REL.styles, STYLES_PART);
   rels.add(REL.theme, THEME_PART_PATH);
   if (hasSharedStrings) rels.add(REL.sharedStrings, SHARED_STRINGS_PART);
@@ -481,6 +490,7 @@ function planWorkbookRelationships(context: {
     rels.add(REL.rdRichValue, RICH_VALUES_PART);
     rels.add(REL.rdRichValueStructure, RICH_VALUE_STRUCTURES_PART);
   }
+  if (hasRichValueTypes) rels.add(REL.rdRichValueTypes, RICH_VALUE_TYPES_PART);
   const preservedWorkbookRels = preservedWorkbook.map((ref) => ({
     ...ref,
     relId: rels.add(ref.relType, ref.entryPath),
@@ -627,9 +637,10 @@ function serialiseSheets(context: {
   readonly cellMetadata: WorkbookMetadataTable;
   readonly flushed: InternalWriteOptions['flushed'];
   readonly markup: PackageMarkupEdit | undefined;
-}): string[] {
+}): (string | undefined)[] {
   const {workbook, sheets, plan, styles, sharedStrings, cellMetadata, flushed, markup} = context;
   return sheets.map((sheet, i) => {
+    if (dialogOf(sheet) !== undefined) return undefined;
     const sheetPlan = plan.perSheet[i] as SheetPlan;
     const relationshipIds = new Map(
       sheetPlan.preservedRefs.flatMap((ref): [string, string][] =>
@@ -684,7 +695,7 @@ function emitPackageParts(context: {
   readonly styles: StyleRegistry;
   readonly sharedStrings: SharedStringTable | null;
   readonly cellMetadata: WorkbookMetadataTable;
-  readonly sheetXml: readonly string[];
+  readonly sheetXml: readonly (string | undefined)[];
   readonly markup: PackageMarkupEdit | undefined;
 }): Record<string, Uint8Array> {
   const {workbook, sheets, plan, styles, sharedStrings, cellMetadata, sheetXml, markup} = context;
@@ -698,6 +709,8 @@ function emitPackageParts(context: {
   // formula or an error Excel has no literal for gives the workbook metadata to declare.
   const hasCellMetadata = !cellMetadata.isEmpty;
   const hasRichValues = cellMetadata.hasRichValues;
+  const richValueTypes = hasRichValues ? workbook[INTERNAL].richValueTypes : undefined;
+  const hasRichValueTypes = richValueTypes !== undefined;
 
   const commentNumbers = numbersOf(perSheet, (sheetPlan) => sheetPlan.comments);
   const drawingNumbers = numbersOf(perSheet, (sheetPlan) => sheetPlan.drawing);
@@ -710,11 +723,13 @@ function emitPackageParts(context: {
   const persons = threadedCommentNumbers.length === 0 ? [] : workbook.persons;
 
   const workbookRels = planWorkbookRelationships({
-    sheetCount: sheets.length,
+    sheets,
     hasSharedStrings,
     hasPersons: persons.length > 0,
     hasCellMetadata,
     hasRichValues,
+    hasRichValueTypes,
+    pathOf: preserved.pathOf,
     preservedWorkbook: preserved.workbook,
     pivots: allPivots,
   });
@@ -725,7 +740,9 @@ function emitPackageParts(context: {
     '[Content_Types].xml',
     strToU8(
       contentTypesXml({
-        sheetCount: sheets.length,
+        worksheetNumbers: sheets.flatMap((sheet, i) =>
+          dialogOf(sheet) === undefined ? [i + 1] : [],
+        ),
         tables: allTables,
         commentNumbers,
         drawingNumbers,
@@ -739,6 +756,7 @@ function emitPackageParts(context: {
         hasPersons: persons.length > 0,
         hasCellMetadata,
         hasRichValues,
+        hasRichValueTypes,
       }),
     ),
   );
@@ -773,6 +791,7 @@ function emitPackageParts(context: {
     files.add(RICH_VALUES_PART, strToU8(cellMetadata.richValuesXml()));
     files.add(RICH_VALUE_STRUCTURES_PART, strToU8(cellMetadata.richValueStructuresXml()));
   }
+  if (richValueTypes !== undefined) files.add(RICH_VALUE_TYPES_PART, richValueTypes);
   for (const part of media.parts) {
     files.add(mediaPart(part.number, part.extension), part.data);
   }
@@ -933,12 +952,15 @@ class PackageFiles {
 function emitSheetParts(
   files: PackageFiles,
   perSheet: readonly SheetPlan[],
-  sheetXml: readonly string[],
+  sheetXml: readonly (string | undefined)[],
   personById: (id: string) => Person | undefined,
 ): void {
   perSheet.forEach((plan, i) => {
     const {relationships, drawing, comments, threadedComments, printerSettings} = plan;
-    files.add(worksheetPart(i + 1), strToU8(sheetXml[i] as string));
+    const xml = sheetXml[i];
+    // A dialog sheet is written among the preserved parts, and has no other.
+    if (xml === undefined) return;
+    files.add(worksheetPart(i + 1), strToU8(xml));
     if (relationships.length > 0) {
       files.add(relsPathFor(worksheetPart(i + 1)), strToU8(relsPartXml(relationships)));
     }

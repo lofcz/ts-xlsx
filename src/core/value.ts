@@ -87,6 +87,8 @@ export type FormulaResult = number | string | boolean | Date | ErrorValue;
 /** A cell whose value is computed by its own formula. */
 export interface FormulaValue {
   readonly formula: string;
+  /** Whether Excel recalculates the formula at every calculation, the `ca` flag it sets on a volatile one. */
+  readonly alwaysCalculate?: boolean;
   readonly result?: FormulaResult;
 }
 
@@ -102,6 +104,8 @@ export interface SharedFormulaValue {
   /** The master's formula translated to this cell's position. Filled in on read; a clone assigned by
    * a caller carries only `sharedFormula`, and the writer recovers the formula from the master. */
   readonly formula?: string;
+  /** Whether Excel recalculates the formula at every calculation, the `ca` flag it sets on a volatile one. */
+  readonly alwaysCalculate?: boolean;
   readonly result?: FormulaResult;
 }
 
@@ -123,6 +127,8 @@ export interface ArrayFormulaValue {
   readonly ref: string;
   /** Whether Excel evaluates the formula as a dynamic array rather than a Ctrl+Shift+Enter one. */
   readonly dynamic?: boolean;
+  /** Whether Excel recalculates the formula at every calculation, the `ca` flag it sets on a volatile one. */
+  readonly alwaysCalculate?: boolean;
   readonly result?: FormulaResult;
 }
 

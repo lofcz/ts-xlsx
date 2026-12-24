@@ -12,7 +12,7 @@ import type {FormulaPlacement} from '../../core/array-formula-ranges.ts';
 import {type Cell, cellHasOwnStyle} from '../../core/cell.ts';
 import {type DateEpoch, DEFAULT_DATE_NUMFMT, dateToSerial} from '../../core/date.ts';
 import {mangleFormula} from '../../core/formula.ts';
-import {COLUMN_FORMAT, NAMED_STYLE_ID} from '../../core/internal.ts';
+import {COLUMN_FORMAT, NAMED_STYLE_ID, PLAIN_FACETS} from '../../core/internal.ts';
 import {modelEqual} from '../../core/model-patch.ts';
 import {CELL_STYLE_FACETS, type CellStyle, type Fill, pickStyleFacets} from '../../core/style.ts';
 import {
@@ -258,6 +258,8 @@ function composeCellStyle(
   // a purely-direct format.
   const xfId = cell[NAMED_STYLE_ID];
   if (xfId !== undefined) style.xfId = xfId;
+  const plain = cell[PLAIN_FACETS];
+  if (plain !== undefined) style.plain = plain;
   return style;
 }
 
@@ -442,16 +444,21 @@ function cellFormulaXml(
 ): string | undefined {
   const {formulaNames} = ctx;
   const {address: ref, value} = cell;
+  const calculated =
+    (isFormulaValue(value) || isSharedFormulaValue(value) || isArrayFormulaValue(value)) &&
+    value.alwaysCalculate === true
+      ? ' ca="1"'
+      : '';
   // A shared-formula master seeds the group with its formula text under `t="shared" ref si`; a clone
   // carries no text of its own, only a back-reference to the master's `si`. Its cached result still
   // travels with the cell.
   if (shared !== undefined) {
     if (shared.ref !== undefined && isFormulaValue(value)) {
-      const f = `<f t="shared" ref="${shared.ref}" si="${shared.si}">${escapeText(mangleFormula(value.formula, formulaNames))}</f>`;
+      const f = `<f t="shared" ref="${shared.ref}" si="${shared.si}"${calculated}>${escapeText(mangleFormula(value.formula, formulaNames))}</f>`;
       return formulaBodyXml(ref, s, f, value.result, ctx);
     }
     const result = isSharedFormulaValue(value) ? value.result : undefined;
-    return formulaBodyXml(ref, s, `<f t="shared" si="${shared.si}"/>`, result, ctx);
+    return formulaBodyXml(ref, s, `<f t="shared" si="${shared.si}"${calculated}/>`, result, ctx);
   }
   if (isDataTableFormulaValue(value)) {
     // A data-table formula carries no expression text, only its declaration attributes, which we
@@ -471,14 +478,14 @@ function cellFormulaXml(
     // A dynamic array differs from a legacy array formula only by the cell metadata its `cm` points
     // at; without that link Excel opens it as a Ctrl+Shift+Enter formula that no longer spills.
     const cm = value.dynamic === true ? ` cm="${ctx.cellMetadata.markDynamicArray()}"` : '';
-    const f = `<f t="array" ref="${arrayFormulaRange(cell, value.ref)}">${escapeText(mangleFormula(value.formula, formulaNames))}</f>`;
+    const f = `<f t="array" ref="${arrayFormulaRange(cell, value.ref)}"${calculated}>${escapeText(mangleFormula(value.formula, formulaNames))}</f>`;
     return formulaBodyXml(ref, s, f, value.result, ctx, cm);
   }
   if (isFormulaValue(value)) {
     return formulaBodyXml(
       ref,
       s,
-      `<f>${escapeText(mangleFormula(value.formula, formulaNames))}</f>`,
+      `<f${calculated}>${escapeText(mangleFormula(value.formula, formulaNames))}</f>`,
       value.result,
       ctx,
     );

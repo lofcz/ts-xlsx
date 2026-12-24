@@ -35,6 +35,8 @@ export interface RawCell {
   readonly arrayRef?: string | undefined;
   /** Whether the cell's `cm` points at cell metadata marking a dynamic array. */
   readonly dynamicArray?: boolean;
+  /** Whether the `<f>` carries `ca`, the mark of a formula recalculated every time. */
+  readonly alwaysCalculate?: boolean;
   /** The error the cell's `vm` names through a rich value, which is the error a `t="e"` cell holds. */
   readonly valueError?: ErrorCode | undefined;
   /** Whether a `<v>` was present, `<v/>` included. */
@@ -70,7 +72,10 @@ export function decodeCellContent(
     const result = raw.hasValue
       ? decodeFormulaResult(raw.type, raw.valueText, numFmt, epoch, raw.valueError)
       : undefined;
-    const cached = result === undefined ? {} : {result};
+    const cached = {
+      ...(raw.alwaysCalculate === true ? {alwaysCalculate: true} : {}),
+      ...(result === undefined ? {} : {result}),
+    };
     if (raw.arrayRef !== undefined) {
       return {
         shareType: 'array',

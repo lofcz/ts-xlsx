@@ -171,7 +171,7 @@ type Visibility = 'visible' | 'hidden' | 'veryHidden';
 
 ```ts
 class Worksheet {
-  kind: 'worksheet' | 'chartsheet' = 'worksheet';
+  kind: 'worksheet' | 'chartsheet' | 'dialogsheet' = 'worksheet';
   get name(): string;
   readonly id: number;
   state: WorksheetState['state'];
@@ -285,10 +285,12 @@ class Worksheet {
 #### `Worksheet.kind`
 
 ```ts
-kind: 'worksheet' | 'chartsheet' = 'worksheet';
+kind: 'worksheet' | 'chartsheet' | 'dialogsheet' = 'worksheet';
 ```
 
-A chart sheet owns one full-page chart and has no cell grid.
+A chart sheet owns one full-page chart and has no cell grid. A dialog sheet, the custom dialog of
+Excel 5, is only ever read from a file: the model holds its name, place and visibility, and a write
+carries the rest as it was.
 
 #### `Worksheet.id`
 
@@ -1286,7 +1288,7 @@ interface WorksheetModel {
   sparklines: import('./sheet-features.ts').SparklineGroup[];
   checkboxes: string[];
   shapes: import('./sheet-features.ts').WorksheetShape[];
-  kind: 'worksheet' | 'chartsheet';
+  kind: 'worksheet' | 'chartsheet' | 'dialogsheet';
   state: WorksheetState['state'];
   tabColor: Color | undefined;
   properties: WorksheetProperties;

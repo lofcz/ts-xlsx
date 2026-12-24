@@ -7,6 +7,7 @@ import {RELATIONSHIPS_NS} from '../opc/namespaces.ts';
 import type {WorkbookMetadataTable} from './cell-metadata.ts';
 import {PackageEditor} from './package-editor.ts';
 import type {MediaPlan} from './package-plan.ts';
+import {RICH_VALUE_TYPES_PART} from './part-names.ts';
 
 export const RICH_IMAGE_REL =
   'http://schemas.microsoft.com/office/2022/10/relationships/richValueRel';
@@ -61,7 +62,9 @@ export function appendCellImageParts(
   );
   pkg.override(RICH_IMAGE_PATH, 'application/vnd.ms-excel.richvaluerel+xml');
   pkg.relationship('xl/workbook.xml', RICH_IMAGE_REL, RICH_IMAGE_PATH);
-  const typesPath = 'xl/richData/rdRichValueTypes.xml';
+  // The part a file came with is already in the package.
+  const typesPath = RICH_VALUE_TYPES_PART;
+  if (Object.hasOwn(parts, typesPath)) return;
   const keys = [
     '_DisplayString',
     '_Flags',

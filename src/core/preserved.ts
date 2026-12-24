@@ -65,6 +65,12 @@ export interface PreservedLegacyDrawing {
   readonly parts: readonly PreservedPart[];
 }
 
+/** A dialog sheet whole: its part and every part it reaches, the drawing of its controls among them. */
+export interface PreservedDialogSheet {
+  readonly entryPath: string;
+  readonly parts: readonly PreservedPart[];
+}
+
 /**
  * A package-root reference to content the model does not model, wired from the package's own
  * `_rels/.rels` rather than the workbook part's rels: the ribbon-customisation parts

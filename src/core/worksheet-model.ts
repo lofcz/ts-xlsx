@@ -117,7 +117,9 @@ export const WORKSHEET_MODEL_FACETS = [
     'kind',
     (sheet) => sheet.kind,
     (sheet, kind) => {
-      sheet.kind = kind;
+      // The part a dialog sheet is written from stays with its source, so without one the copy is a grid.
+      sheet.kind =
+        kind === 'dialogsheet' && sheet[INTERNAL].dialog === undefined ? 'worksheet' : kind;
     },
   ),
   facet(

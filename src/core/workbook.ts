@@ -930,6 +930,7 @@ export class Workbook {
    */
   readonly [INTERNAL]: WorkbookInternals = {
     preservedXml: this.#preservedXml,
+    richValueTypes: undefined,
     restoreWorksheets: (sheets) => {
       this.#worksheets.splice(0, Infinity, ...sheets);
     },
@@ -986,6 +987,8 @@ export class Workbook {
  */
 export interface WorkbookInternals {
   readonly preservedXml: string[];
+  /** The `rdRichValueTypes` part of the file, which goes with the rich values of its cells. */
+  richValueTypes: Uint8Array | undefined;
   restoreWorksheets(sheets: readonly Worksheet[]): void;
   restoreDefinedNames(names: readonly DefinedName[]): void;
   /** Record a workbook-level preserved reference (a pivot or slicer cache) read from a file. */

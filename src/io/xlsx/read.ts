@@ -51,6 +51,7 @@ import {readCellFeatures} from './read-cell-features.ts';
 import {applyNotes} from './read-comments.ts';
 import {
   type PackageReadContext,
+  readDialogSheet,
   readRootPreservedReferences,
   readSheetBackground,
   readSheetComments,
@@ -178,6 +179,9 @@ export function readPackage(data: Uint8Array, options: InternalReadOptions): Wor
   // Preserve the theme part so a branded colour/font scheme is not overwritten by the default theme
   // the writer emits for a workbook that has none.
   readWorkbookTheme(context, workbookRels);
+  const richValueTypes = workbookRels.targetPath('rdRichValueTypes');
+  if (richValueTypes !== undefined)
+    workbook[INTERNAL].richValueTypes = context.pkg.partBytes(richValueTypes);
   // Preserve the named cell-style layer only when a file declares one beyond the Normal default, so an
   // ordinary workbook keeps an empty named-style table and emits just the default on write.
   if (namedStyles.length > 1) workbook[INTERNAL].restoreNamedStyles(namedStyles);
@@ -233,10 +237,13 @@ export function readPackage(data: Uint8Array, options: InternalReadOptions): Wor
   for (const {name, relId, state, sheetId} of repairedSheetNames(sheets.result())) {
     const target = workbookRels.byId(relId)?.target;
     const sheet = workbook.addWorksheet(name, state === undefined ? undefined : {state});
-    if (workbookRels.byId(relId)?.type.endsWith('/chartsheet')) sheet.kind = 'chartsheet';
+    const type = workbookRels.byId(relId)?.type;
+    if (type?.endsWith('/chartsheet')) sheet.kind = 'chartsheet';
     sheetOrder.push(sheet.name);
     if (sheetId !== undefined) markup?.sheetIds.set(sheet, sheetId);
-    readSheet(sheet, target === undefined ? undefined : workbookRels.pathOf(target), sheetContext);
+    const path = target === undefined ? undefined : workbookRels.pathOf(target);
+    if (path !== undefined && type?.endsWith('/dialogsheet')) readDialogSheet(context, path, sheet);
+    else readSheet(sheet, path, sheetContext);
   }
 
   readWorkbookPreservedReferences(context, workbookRels, {

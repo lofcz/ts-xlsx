@@ -8,12 +8,13 @@
 // each hands back the same {@link StyleTable}.
 
 import {applyCellStyle, type Cell} from '../../core/cell.ts';
-import {COLUMN_FORMAT, NAMED_STYLE_ID} from '../../core/internal.ts';
+import {COLUMN_FORMAT, NAMED_STYLE_ID, PLAIN_FACETS} from '../../core/internal.ts';
 import {
   type Border,
   type CellStyle,
   type Fill,
   type Font,
+  type PlainFacet,
   type Protection,
   assignStyleFacets,
   CELL_STYLE_FACETS,
@@ -38,6 +39,8 @@ export interface XfStyle extends Readonly<CellStyle> {
   readonly quotePrefix?: boolean;
   /** The `xfId` link into the named-style layer (`cellStyleXfs`); absent for the Normal default (0). */
   readonly xfId?: number;
+  /** The facets the format sets back to none where its named style has one. */
+  readonly plain?: readonly PlainFacet[];
 }
 
 /**
@@ -45,8 +48,8 @@ export interface XfStyle extends Readonly<CellStyle> {
  * both have no value here, so `plain` names the second kind: a cell set back to General in a percent style
  * is not a percentage.
  */
-export interface DirectXf extends XfStyle {
-  readonly plain?: readonly ('numFmt' | 'fill' | 'border')[];
+export interface DirectXf extends Omit<XfStyle, 'plain'> {
+  readonly plain?: readonly ('numFmt' | PlainFacet)[];
 }
 
 /** The parsed style table: the cell formats a cell/row/column `s` indexes, plus the named cell-style
@@ -185,6 +188,7 @@ export function applyXfToCell(cell: Cell, style: XfStyle | undefined, column?: X
   applyCellStyle(cell, style);
   if (style.quotePrefix !== undefined) cell.quotePrefix = style.quotePrefix;
   if (style.xfId !== undefined) cell[NAMED_STYLE_ID] = style.xfId;
+  if (style.plain !== undefined) cell[PLAIN_FACETS] = style.plain;
 }
 
 /** Whether `column` has a facet that `style`, a format stated whole, does without. */
@@ -242,6 +246,11 @@ export interface XfDeps {
   readonly numFmtCodes: ReadonlyMap<number, string>;
 }
 
+// What a named style itself sets to none says nothing of the cells linked to it.
+function omitPlain({plain: _plain, ...facets}: DirectXf): XfStyle {
+  return facets;
+}
+
 /**
  * Turn the four tables a style-sheet parse yields into the {@link StyleTable} both codecs hand back:
  * layer each direct xf over the named style it links to, title the named layer with its labels, and
@@ -254,7 +263,7 @@ export interface XfDeps {
  */
 export function resolveStyleTable(tables: {
   readonly directXfs: ReadonlyArray<DirectXf>;
-  readonly namedXfs: ReadonlyArray<XfStyle>;
+  readonly namedXfs: ReadonlyArray<DirectXf>;
   readonly labels: ReadonlyArray<StyleLabel>;
   readonly fonts: ReadonlyArray<Font | undefined>;
 }): ResolvedXfTables {
@@ -265,9 +274,13 @@ export function resolveStyleTable(tables: {
   const cellXfs: XfStyle[] = directXfs.map(({plain, ...xf}) => {
     const named = xf.xfId === undefined ? undefined : namedXfs[xf.xfId];
     if (named === undefined) return xf;
-    const base: {-readonly [K in keyof XfStyle]?: XfStyle[K]} = {...named};
-    for (const facet of plain ?? []) delete base[facet];
-    return {...base, ...xf};
+    const base: {-readonly [K in keyof XfStyle]?: XfStyle[K]} = omitPlain(named);
+    const kept: PlainFacet[] = [];
+    for (const facet of plain ?? []) {
+      if (facet !== 'numFmt' && base[facet] !== undefined) kept.push(facet);
+      delete base[facet];
+    }
+    return {...base, ...xf, ...(kept.length === 0 ? {} : {plain: kept})};
   });
 
   // A label's xfId is its cellStyleXfs index, so keying the labels by it puts that fact in the code

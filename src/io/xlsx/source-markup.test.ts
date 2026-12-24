@@ -624,3 +624,155 @@ test('a column formatted after the read reaches the cells that state no such for
   assert.equal(sheet.getCell('A1').numFmt, '0.0%');
   assert.equal(sheet.getCell('A1').fill, undefined);
 });
+
+const TYPES_PART = 'xl/richData/rdRichValueTypes.xml';
+
+test('the types of rich values are kept with the values', () => {
+  const types =
+    '<rvTypesInfo xmlns="http://schemas.microsoft.com/office/spreadsheetml/2017/richdata2"><global/></rvTypesInfo>';
+  const declared = patchParts(
+    sheeted((workbook) => {
+      workbook.requireWorksheet('Data').getCell('B1').value = {error: '#SPILL!'};
+    }),
+    {
+      'xl/_rels/workbook.xml.rels': (xml) =>
+        xml.replace(
+          '</Relationships>',
+          `<Relationship Id="rId99" Type="http://schemas.microsoft.com/office/2017/06/relationships/rdRichValueTypes" Target="richData/rdRichValueTypes.xml"/></Relationships>`,
+        ),
+      '[Content_Types].xml': (xml) =>
+        xml.replace(
+          '</Types>',
+          `<Override PartName="/${TYPES_PART}" ContentType="application/vnd.ms-excel.rdrichvaluetypes+xml"/></Types>`,
+        ),
+    },
+  );
+  const original = zipSync({...unzipSync(declared), [TYPES_PART]: strToU8(types)});
+  for (const result of [writeXlsx(readXlsx(original)), merged(original, editCell)]) {
+    assertRelationshipsWired(result);
+    assert.equal(partText(result, TYPES_PART), types);
+    assert.match(
+      partText(result, '[Content_Types].xml'),
+      /rdRichValueTypes\.xml" ContentType="application\/vnd\.ms-excel\.rdrichvaluetypes\+xml"/,
+    );
+  }
+  const workbook = readXlsx(original);
+  workbook.requireWorksheet('Data').getCell('B1').value = null;
+  assert.throws(() => partText(writeXlsx(workbook), TYPES_PART));
+});
+
+test('a formula that is always calculated stays one', () => {
+  const original = patchParts(
+    sheeted((workbook) => {
+      const sheet = workbook.requireWorksheet('Data');
+      sheet.getCell('B1').value = {formula: 'NOW()', result: 1};
+      sheet.getCell('B2').value = {shareType: 'array', formula: 'RAND()', ref: 'B2', result: 1};
+      sheet.getCell('C1').value = {formula: 'RAND()+A1', result: 1};
+      sheet.getCell('C2').value = {sharedFormula: 'C1', result: 1};
+      sheet.getCell('D1').value = {formula: 'A1', result: 1};
+    }),
+    {
+      [SHEET1]: (xml) =>
+        xml
+          .replace(/<f([^>]*)>(NOW|RAND)/g, '<f$1 ca="1">$2')
+          .replace(/<f t="shared" si="0"\/>/, '<f t="shared" si="0" ca="1"/>')
+          .replace('<f>A1', '<f ca="0">A1'),
+    },
+  );
+  const marks = (pkg: Uint8Array): readonly string[] =>
+    [...partText(pkg, SHEET1).matchAll(/<c r="(\w+)"[^>]*><f [^>]*ca="1"/g)].map(
+      (match) => match[1] ?? '',
+    );
+  assert.deepEqual(marks(original), ['B1', 'C1', 'B2', 'C2']);
+  assert.deepEqual(marks(writeXlsx(readXlsx(original))), ['B1', 'C1', 'B2', 'C2']);
+
+  // An editor without the mark: a new result leaves it, a new formula takes it away.
+  const strip = (pkg: Uint8Array): Uint8Array =>
+    patchParts(pkg, {[SHEET1]: (xml) => xml.replaceAll(' ca="1"', '')});
+  const baseline = strip(writeXlsx(readXlsx(original)));
+  const edited = readXlsx(baseline);
+  const sheet = edited.requireWorksheet('Data');
+  sheet.getCell('B1').value = {formula: 'NOW()', result: 2};
+  sheet.getCell('C1').value = {formula: 'A1*2', result: 2};
+  sheet.getCell('C2').value = {formula: 'RAND()+A2', result: 1};
+  const {data} = mergeXlsxEdits(original, baseline, writeXlsx(edited), {
+    sheets: [{name: 'Data', originalName: 'Data', baselineName: 'Data'}],
+  });
+  assert.deepEqual(marks(data), ['B1', 'B2', 'C2']);
+});
+
+test('the mark of an always calculated formula goes with its copies', () => {
+  const workbook = new Workbook();
+  const sheet = workbook.addWorksheet('Data');
+  sheet.getCell('A1').value = {formula: 'RAND()+B1', alwaysCalculate: true};
+  sheet.duplicateRow(1);
+  assert.deepEqual(sheet.getCell('A2').value, {formula: 'RAND()+B2', alwaysCalculate: true});
+});
+
+// A cell in a filled and bordered named style that itself has neither.
+function plainInNamedStyle(): Uint8Array {
+  const pkg = sheeted((workbook) => {
+    const cell = workbook.requireWorksheet('Data').getCell('A1');
+    cell.fill = {type: 'pattern', pattern: 'solid', fgColor: {argb: 'FFFFFF00'}};
+    cell.border = {top: {style: 'thin'}};
+  });
+  return patchParts(pkg, {
+    'xl/styles.xml': (xml) => {
+      const [fill, border] = [/fillId="([1-9]\d*)"/, /borderId="([1-9]\d*)"/].map((id) =>
+        captureIn(xml, id),
+      );
+      return xml
+        .replace(
+          /<cellStyleXfs.*<\/cellStyleXfs>/,
+          `<cellStyleXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/><xf numFmtId="0" fontId="0" fillId="${fill}" borderId="${border}" applyFill="1" applyBorder="1"/></cellStyleXfs>`,
+        )
+        .replace(
+          /<cellXfs.*<\/cellXfs>/,
+          '<cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="1" applyFill="1" applyBorder="1"/></cellXfs>',
+        )
+        .replace(
+          /<cellStyles.*<\/cellStyles>/,
+          '<cellStyles count="2"><cellStyle name="Normal" xfId="0" builtinId="0"/><cellStyle name="Marked" xfId="1"/></cellStyles>',
+        );
+    },
+  });
+}
+
+test('a fill and a border set to none in a named style stay none over several round trips', () => {
+  let pkg = plainInNamedStyle();
+  for (let round = 0; round < 3; round++) {
+    const cell = readXlsx(pkg).requireWorksheet('Data').getCell('A1');
+    assert.equal(cell.fill, undefined);
+    assert.equal(cell.border, undefined);
+    pkg = round === 1 ? merged(pkg, editCell) : writeXlsx(readXlsx(pkg));
+  }
+  const workbook = readXlsx(pkg);
+  workbook.requireWorksheet('Data').getCell('A1').fill = {
+    type: 'pattern',
+    pattern: 'solid',
+    fgColor: {argb: 'FF00FF00'},
+  };
+  const cell = readXlsx(writeXlsx(workbook)).requireWorksheet('Data').getCell('A1');
+  assert.ok(cell.fill);
+  assert.equal(cell.border, undefined);
+});
+
+test('a cell the editor clears of its fill does not take it back from its named style', () => {
+  const original = patchParts(plainInNamedStyle(), {
+    'xl/styles.xml': (xml) => xml.replace(' xfId="1" applyFill="1" applyBorder="1"', ' xfId="1"'),
+  });
+  assert.ok(readXlsx(original).requireWorksheet('Data').getCell('A1').fill);
+  // This editor writes formats of its own and no named styles.
+  const flat = (filled: boolean): Uint8Array =>
+    sheeted((workbook) => {
+      const cell = workbook.requireWorksheet('Data').getCell('A1');
+      if (filled) cell.fill = {type: 'pattern', pattern: 'solid', fgColor: {argb: 'FFFFFF00'}};
+      cell.border = {top: {style: 'thin'}};
+    });
+  const {data} = mergeXlsxEdits(original, flat(true), flat(false), {
+    sheets: [{name: 'Data', originalName: 'Data', baselineName: 'Data'}],
+  });
+  const cell = readXlsx(data).requireWorksheet('Data').getCell('A1');
+  assert.equal(cell.fill, undefined);
+  assert.ok(cell.border);
+});

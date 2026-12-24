@@ -45,7 +45,11 @@ import {INTERNAL} from './internal.ts';
 import {clearCoveredValues} from './merge.ts';
 import type {HeaderFooter, PageBreak, PageMargins, PageSetup, PrintOptions} from './page-setup.ts';
 import {type ParsedPivotTable, PivotTable, type PivotTableOptions} from './pivot-table.ts';
-import type {PreservedLegacyDrawing, PreservedWorksheetReference} from './preserved.ts';
+import type {
+  PreservedDialogSheet,
+  PreservedLegacyDrawing,
+  PreservedWorksheetReference,
+} from './preserved.ts';
 import {
   deriveCredential,
   type SheetProtection,
@@ -210,7 +214,7 @@ export interface WorksheetModel {
   sparklines: import('./sheet-features.ts').SparklineGroup[];
   checkboxes: string[];
   shapes: import('./sheet-features.ts').WorksheetShape[];
-  kind: 'worksheet' | 'chartsheet';
+  kind: 'worksheet' | 'chartsheet' | 'dialogsheet';
   state: WorksheetState['state'];
   tabColor: Color | undefined;
   properties: WorksheetProperties;
@@ -236,8 +240,12 @@ export interface WorksheetModel {
 }
 
 export class Worksheet {
-  /** A chart sheet owns one full-page chart and has no cell grid. */
-  kind: 'worksheet' | 'chartsheet' = 'worksheet';
+  /**
+   * A chart sheet owns one full-page chart and has no cell grid. A dialog sheet, the custom dialog of
+   * Excel 5, is only ever read from a file: the model holds its name, place and visibility, and a write
+   * carries the rest as it was.
+   */
+  kind: 'worksheet' | 'chartsheet' | 'dialogsheet' = 'worksheet';
   #name: string;
   get name(): string {
     return this.#name;
@@ -1560,6 +1568,7 @@ export class Worksheet {
    */
   readonly [INTERNAL]: WorksheetInternals = {
     legacyDrawing: undefined,
+    dialog: undefined,
     rename: (name) => {
       this.#name = name;
     },
@@ -1657,19 +1666,34 @@ export class Worksheet {
 // moves. An array formula stays one, over a range of the same shape starting at the copy, and is the
 // plain formula its text is where that range would run off the grid.
 function filledDown(value: CellValue, offset: number): CellValue {
-  if (isFormulaValue(value)) return {formula: translateFormula(value.formula, 0, offset)};
+  const calculated =
+    typeof value === 'object' && value !== null && 'alwaysCalculate' in value
+      ? {alwaysCalculate: value.alwaysCalculate}
+      : {};
+  if (isFormulaValue(value))
+    return {formula: translateFormula(value.formula, 0, offset), ...calculated};
   if (isArrayFormulaValue(value)) {
     const formula = translateFormula(value.formula, 0, offset);
     const decoded = tryDecodeRange(value.ref);
     const range = decoded === undefined ? undefined : boundedRect(decoded);
-    if (range === undefined || range.bottom + offset > MAX_ROW) return {formula};
+    if (range === undefined || range.bottom + offset > MAX_ROW) return {formula, ...calculated};
     const ref = encodeRange({...range, top: range.top + offset, bottom: range.bottom + offset});
-    return {shareType: 'array', formula, ref, ...(value.dynamic === true ? {dynamic: true} : {})};
+    return {
+      shareType: 'array',
+      formula,
+      ref,
+      ...(value.dynamic === true ? {dynamic: true} : {}),
+      ...calculated,
+    };
   }
   if (isSharedFormulaValue(value)) {
     return value.formula === undefined
-      ? {sharedFormula: value.sharedFormula}
-      : {sharedFormula: value.sharedFormula, formula: translateFormula(value.formula, 0, offset)};
+      ? {sharedFormula: value.sharedFormula, ...calculated}
+      : {
+          sharedFormula: value.sharedFormula,
+          formula: translateFormula(value.formula, 0, offset),
+          ...calculated,
+        };
   }
   return value;
 }
@@ -1706,6 +1730,8 @@ function assertSpliceFits(axis: 'row' | 'column', start: number, insertCount: nu
 export interface WorksheetInternals {
   /** The VML part read with the sheet's form controls and embedded objects, when it has any. */
   legacyDrawing: PreservedLegacyDrawing | undefined;
+  /** The part of a dialog sheet, with what it reaches, written as it was read. */
+  dialog: PreservedDialogSheet | undefined;
   rename(name: string): void;
   readonly preservedXml: string[];
   replacePreservedReferences(references: readonly PreservedWorksheetReference[]): void;

@@ -31,6 +31,7 @@ const RICH_DATA_RELS_NS = 'http://schemas.microsoft.com/office/2017/06/relations
 
 export const REL = {
   worksheet: `${NS.docRels}/worksheet`,
+  dialogsheet: `${NS.docRels}/dialogsheet`,
   styles: `${NS.docRels}/styles`,
   theme: `${NS.docRels}/theme`,
   officeDocument: `${NS.docRels}/officeDocument`,
@@ -50,6 +51,7 @@ export const REL = {
   sheetMetadata: `${NS.docRels}/sheetMetadata`,
   rdRichValue: `${RICH_DATA_RELS_NS}/rdRichValue`,
   rdRichValueStructure: `${RICH_DATA_RELS_NS}/rdRichValueStructure`,
+  rdRichValueTypes: `${RICH_DATA_RELS_NS}/rdRichValueTypes`,
   // Threaded comments are a Microsoft extension, so both types live under the 2017/10 Office
   // relationships namespace rather than the standard officeDocument one.
   threadedComment: `${MS_OFFICE_2017_RELS_NS}/threadedComment`,

@@ -253,7 +253,8 @@ export class StyleRegistry {
     const alignment = style.alignment ? alignmentAttrs(style.alignment) : '';
     const protection = style.protection ? protectionAttrs(style.protection) : '';
     const quotePrefix = style.quotePrefix === true;
-    return {fillId, numFmtId, fontId, borderId, alignment, protection, quotePrefix, xfId};
+    const plain = (style.plain ?? []).join(' ');
+    return {fillId, numFmtId, fontId, borderId, alignment, protection, quotePrefix, xfId, plain};
   }
 
   /**

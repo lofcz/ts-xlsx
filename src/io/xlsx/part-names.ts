@@ -32,6 +32,8 @@ export const METADATA_PART = 'xl/metadata.xml';
 /** The rich values a value-metadata block names, and the structures they are read against. */
 export const RICH_VALUES_PART = 'xl/richData/rdrichvalue.xml';
 export const RICH_VALUE_STRUCTURES_PART = 'xl/richData/rdrichvaluestructure.xml';
+/** What Excel states of the keys a rich value may have, kept from the file that had it. */
+export const RICH_VALUE_TYPES_PART = 'xl/richData/rdRichValueTypes.xml';
 export const CORE_PROPS_PART = 'docProps/core.xml';
 export const APP_PROPS_PART = 'docProps/app.xml';
 

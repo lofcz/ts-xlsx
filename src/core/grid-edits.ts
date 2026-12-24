@@ -304,10 +304,11 @@ export class GridEdits {
           }
           continue;
         }
-        cell.value =
-          value.result === undefined
-            ? {formula: rewritten}
-            : {formula: rewritten, result: value.result};
+        cell.value = {
+          formula: rewritten,
+          ...(value.alwaysCalculate === true ? {alwaysCalculate: true} : {}),
+          ...(value.result === undefined ? {} : {result: value.result}),
+        };
       }
     }
     for (const {cell, formula, rewritten} of masters.values()) {

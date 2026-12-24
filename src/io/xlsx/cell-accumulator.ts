@@ -83,6 +83,7 @@ export class CellAccumulator {
   #formulaShared = false;
   #formulaSi = -1;
   #sharedClone = false;
+  #alwaysCalculate = false;
   #dataTable: DataTableDeclaration | null = null;
   // The range an `<f t="array">` fills, spelled as Excel spells it, when it starts at this cell.
   #arrayRef: string | undefined = undefined;
@@ -177,6 +178,7 @@ export class CellAccumulator {
     this.#formulaShared = false;
     this.#formulaSi = -1;
     this.#sharedClone = false;
+    this.#alwaysCalculate = false;
     this.#dataTable = null;
     this.#arrayRef = undefined;
   }
@@ -219,6 +221,7 @@ export class CellAccumulator {
   // to resolve against its master when the cell finalises.
   #beginFormula(attrs: XmlAttributes, selfClosing: boolean): void {
     this.#formulaShared = attrs.t === 'shared';
+    this.#alwaysCalculate = boolStrict(attrs.ca);
     this.#formulaSi = numInteger(attrs.si, 0) ?? -1;
     if (selfClosing && this.#formulaShared) this.#sharedClone = true;
     if (attrs.t === 'dataTable' && attrs.ref !== undefined) {
@@ -373,6 +376,7 @@ export class CellAccumulator {
         return {
           ...(reachable ? {sharedFormula: encodeAddress(master.col, master.row)} : {}),
           formula: unmangleFunctions(translated, this.#definedNames),
+          ...(this.#alwaysCalculate ? {alwaysCalculate: true} : {}),
           // A clone's cached result honours the cell's date format the same way a plain formula's does.
           ...this.#cachedResult(style),
         };
@@ -408,6 +412,7 @@ export class CellAccumulator {
       hasFormula: this.#hasFormula,
       formula: this.#formula,
       arrayRef: this.#arrayRef,
+      alwaysCalculate: this.#alwaysCalculate,
       dynamicArray: this.#cellMetadata.dynamicArrayCells.has(this.#cellMetadataBlock),
       valueError: this.#cellMetadata.valueErrors.get(this.#valueMetadataBlock),
       hasValue: this.#hasValue,

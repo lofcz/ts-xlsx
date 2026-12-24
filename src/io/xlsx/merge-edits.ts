@@ -1,8 +1,8 @@
 import type {WorksheetChart} from '../../core/chart.ts';
-import {COLUMN_FORMAT, INTERNAL} from '../../core/internal.ts';
+import {COLUMN_FORMAT, INTERNAL, NAMED_STYLE_ID, PLAIN_FACETS} from '../../core/internal.ts';
 import {modelEqual, patchKeyed, patchModel} from '../../core/model-patch.ts';
 import {pickStyleFacets} from '../../core/style.ts';
-import {isFormulaValue, isSharedFormulaValue} from '../../core/value.ts';
+import {type CellValue, isFormulaValue, isSharedFormulaValue} from '../../core/value.ts';
 import type {Workbook} from '../../core/workbook.ts';
 import type {Worksheet} from '../../core/worksheet.ts';
 import {AuthoringError} from '../../errors.ts';
@@ -10,6 +10,7 @@ import {mergeXml} from '../../xml/xml-merge.ts';
 import {xmlChildren, xmlSerialize, xmlTree} from '../../xml/xml-tree.ts';
 import {lacksFacetOf} from '../style/xf-style.ts';
 import {mergeDrawingPictures} from './merge-pictures.ts';
+import {hasGridContent} from './package-plan.ts';
 import {readPackage} from './read.ts';
 import {
   type KeptMarkup,
@@ -121,6 +122,21 @@ function cellImages(workbook: Workbook, sheet: Worksheet): unknown {
   return sheet.cellImages.map((image) => ({...image, image: workbook.getImage(image.imageId)}));
 }
 
+const PLAIN_FACET_KEYS = ['fill', 'border'] as const;
+
+const alwaysCalculated = (value: CellValue): boolean =>
+  typeof value === 'object' &&
+  value !== null &&
+  'alwaysCalculate' in value &&
+  value.alwaysCalculate === true;
+
+const formulaOf = (cell: {readonly value: CellValue} | undefined): string | undefined => {
+  const value = cell?.value;
+  return typeof value === 'object' && value !== null && 'formula' in value
+    ? value.formula
+    : undefined;
+};
+
 function mergeSheet(
   source: Worksheet,
   baseline: Worksheet,
@@ -166,7 +182,11 @@ function mergeSheet(
     ) {
       // A formula edit owns its whole value. Retaining the source's shared-formula
       // anchor would silently replace the user's new expression on the next read.
+      // Its recalculation mark goes with the text, whichever of the two the editor states.
+      const calculated = alwaysCalculated(cell.value) && formulaOf(old) === formulaOf(editedCell);
       cell.value = structuredClone(editedCell.value);
+      if (calculated && (isFormulaValue(cell.value) || isSharedFormulaValue(cell.value)))
+        cell.value = {...cell.value, alwaysCalculate: true};
     }
     if (
       editedCell &&
@@ -178,6 +198,7 @@ function mergeSheet(
       // group. A sibling must stay valid even when its former master is cleared.
       cell.value = {
         formula: cell.value.formula,
+        ...(cell.value.alwaysCalculate === true ? {alwaysCalculate: true} : {}),
         ...(cell.value.result === undefined ? {} : {result: cell.value.result}),
       };
     }
@@ -197,6 +218,12 @@ function mergeSheet(
       lacksFacetOf(cell, pickStyleFacets(format))
     )
       cell[COLUMN_FORMAT] = pickStyleFacets(format);
+    // Nor from the named style the source links the cell to.
+    const named = original.namedStyles[cell[NAMED_STYLE_ID] ?? 0];
+    const plain = PLAIN_FACET_KEYS.filter(
+      (facet) => named?.[facet] !== undefined && cell[facet] === undefined,
+    );
+    if (plain.length > 0 && nextCells.has(`${cell.row}:${cell.col}`)) cell[PLAIN_FACETS] = plain;
   }
   const merged = patchModel(current, previous, next) ?? next;
   const charts = mergeCharts(source, baseline, edited);
@@ -210,20 +237,37 @@ function mergeSheet(
     walk(root);
     return {root, nodes};
   };
-  const shapeKey = (shape: (typeof merged.shapes)[number]) =>
-    shape.kind === 'xml' ? shapeNodes(shape.xml).nodes[0]?.attrs.name : shape.options.name;
+  type Shape = (typeof merged.shapes)[number];
+  const shapeKeys = new Map<Shape, string | undefined>();
+  const shapeKey = (shape: Shape): string | undefined => {
+    if (!shapeKeys.has(shape))
+      shapeKeys.set(
+        shape,
+        shape.kind === 'xml' ? shapeNodes(shape.xml).nodes[0]?.attrs.name : shape.options.name,
+      );
+    return shapeKeys.get(shape);
+  };
   const unseen = new Set(current.shapes);
+  const unseenByKey = new Map<string | undefined, Shape[]>();
+  for (const shape of current.shapes) {
+    const named = unseenByKey.get(shapeKey(shape));
+    if (named === undefined) unseenByKey.set(shapeKey(shape), [shape]);
+    else named.push(shape);
+  }
+  const previousByKey = new Map(
+    [...previous.shapes].reverse().map((item) => [shapeKey(item), item]),
+  );
   const originalByPrevious = new Map(
     previous.shapes.map((shape, index) => {
       const originalShape =
-        [...unseen].find((item) => shapeKey(item) === shapeKey(shape)) ??
+        unseenByKey.get(shapeKey(shape))?.find((item) => unseen.has(item)) ??
         (current.shapes.length === previous.shapes.length ? current.shapes[index] : undefined);
       if (originalShape) unseen.delete(originalShape);
       return [shapeKey(shape), originalShape];
     }),
   );
   const shapes = next.shapes.map((shape) => {
-    const old = previous.shapes.find((item) => shapeKey(item) === shapeKey(shape)),
+    const old = previousByKey.get(shapeKey(shape)),
       originalShape = originalByPrevious.get(shapeKey(shape));
     if (shape.kind !== 'xml' || old?.kind !== 'xml' || originalShape?.kind !== 'xml')
       return shape.kind === 'xml' ? {kind: 'xml' as const, xml: shape.xml} : shape;
@@ -320,6 +364,16 @@ function mergeSheet(
       message:
         'Picture edits replaced picture anchors the editor did not fully expose; charts and shapes were retained.',
     });
+  // Content added to a dialog sheet, which the editor shows as a grid, needs a worksheet to be in.
+  if (source.kind === 'dialogsheet' && hasGridContent(source)) {
+    source.kind = 'worksheet';
+    diagnostics.push({
+      code: 'unmodeled-structure',
+      sheet: source.name,
+      message:
+        'The dialog sheet was given cells or objects and became a worksheet without its dialog.',
+    });
+  }
   const editedRows = new Set<number>();
   for (const key of new Set([...previousCells.keys(), ...nextCells.keys()]))
     if (!modelEqual(previousCells.get(key), nextCells.get(key)))
@@ -345,6 +399,45 @@ function sheetIdsOf(sheets: readonly Worksheet[], source: PackageMarkup): Map<Wo
     ids.set(sheet, id);
   }
   return ids;
+}
+
+// The sheet the merged workbook opens on: the source's, until the editor opens another. Told by the sheet and
+// not by its number, which counts only the sheets an editor shows.
+function activeSheet(
+  own: Worksheet | undefined,
+  before: Workbook,
+  after: Workbook,
+  mappings: readonly WorkbookEditSheet[],
+  mapped: readonly Worksheet[],
+  ordered: readonly Worksheet[],
+): Worksheet | undefined {
+  const nameOf = (workbook: Workbook): string | undefined =>
+    workbook.worksheets[workbook.activeTabIndex]?.name.toLowerCase();
+  const next = mappings.findIndex(({name}) => name.toLowerCase() === nameOf(after));
+  const untouched = mappings[next]?.baselineName?.toLowerCase() === nameOf(before);
+  return untouched && own !== undefined && ordered.includes(own) ? own : mapped[next];
+}
+
+// A chart sheet or a dialog sheet missing from the baseline is one the editor could not show, so its absence
+// from the edited sheets is no deletion. It stays behind the sheet it followed.
+function keepUnshownSheets(
+  ordered: Worksheet[],
+  sources: readonly Worksheet[],
+  before: Workbook,
+  names: Set<string>,
+): void {
+  sources.forEach((sheet, index) => {
+    if (ordered.includes(sheet) || sheet.kind === 'worksheet' || before.getWorksheet(sheet.name))
+      return;
+    const previous = sources.slice(0, index).findLast((other) => ordered.includes(other));
+    ordered.splice(previous === undefined ? 0 : ordered.indexOf(previous) + 1, 0, sheet);
+    const base = sheet.name;
+    for (let copy = 2; names.has(sheet.name.toLowerCase()); copy++) {
+      const suffix = ` (${copy})`;
+      sheet[INTERNAL].rename(base.slice(0, 31 - suffix.length) + suffix);
+    }
+    names.add(sheet.name.toLowerCase());
+  });
 }
 
 /**
@@ -397,6 +490,7 @@ export function mergeXlsxEdits(
       let temporary = `Imported ${original.worksheets.length + 1}`;
       while (original.getWorksheet(temporary)) temporary += 'x';
       source = original.addWorksheet(temporary);
+      source[INTERNAL].dialog = edited[INTERNAL].dialog;
       source.model = edited.model;
       source[INTERNAL].preservedXml.push(...edited[INTERNAL].preservedXml);
       source[INTERNAL].legacyDrawing = edited[INTERNAL].legacyDrawing;
@@ -424,6 +518,11 @@ export function mergeXlsxEdits(
     source[INTERNAL].rename(mapping.name);
     ordered.push(source);
   }
+  if (ordered.length === 0) throw new AuthoringError('an edited workbook needs at least one sheet');
+  const mapped = [...ordered];
+  const sourceActive = original.worksheets[original.activeTabIndex];
+  keepUnshownSheets(ordered, [...sources.values()], before, names);
+  const active = activeSheet(sourceActive, before, after, options.sheets, mapped, ordered);
   for (const sheet of original.worksheets)
     if (!ordered.includes(sheet))
       diagnostics.push({
@@ -431,7 +530,6 @@ export function mergeXlsxEdits(
         sheet: sheet.name,
         message: 'The sheet was deleted; embedded objects that reference it may need updating.',
       });
-  if (ordered.length === 0) throw new AuthoringError('an edited workbook needs at least one sheet');
   original[INTERNAL].restoreWorksheets(ordered);
   const fragmentKey = (xml: string) => xmlTree(xml).name.split(':').at(-1) ?? '';
   const fragments = new Map(original[INTERNAL].preservedXml.map((xml) => [fragmentKey(xml), xml]));
@@ -458,6 +556,7 @@ export function mergeXlsxEdits(
   original.fullCalcOnLoad =
     patchModel(original.fullCalcOnLoad, before.fullCalcOnLoad, after.fullCalcOnLoad) ?? false;
   Object.assign(original.view, patchModel(original.view, before.view, after.view));
+  if (active !== undefined) original.view.activeTab = ordered.indexOf(active);
   original[INTERNAL].restoreDefinedNames(
     patchKeyed(
       original.definedNames,
