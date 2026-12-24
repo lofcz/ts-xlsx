@@ -46,13 +46,30 @@ export type DateEpoch = 1900 | 1904;
  */
 export const DEFAULT_DATE_NUMFMT = 'yyyy-mm-dd';
 
+// The serial each date read from a file was stored as, for the ones their `Date` cannot give back: a time
+// finer than a millisecond, and serial 60, the day that does not exist and reads as the one before it. Held
+// beside the `Date` rather than on it, and only for as long as it is, so a value nobody touched is written
+// as it was. The instant is kept with it, since a `Date` may be set to another.
+const storedSerials = new WeakMap<
+  Date,
+  {readonly serial: number; readonly time: number; readonly epoch: DateEpoch}
+>();
+
 /**
  * Convert a JS `Date` to its Excel serial under the workbook's date system, reproducing the
  * phantom-leap-day quirk (1900 only) so the value renders on the calendar date Excel would show.
+ * A date {@link serialToDate} made converts back to the very serial it came from.
  * Fractional serials carry the time of day. The caller must reject a non-finite (invalid) date
  * before here.
  */
 export function dateToSerial(date: Date, epoch: DateEpoch): number {
+  const stored = storedSerials.get(date);
+  if (stored !== undefined && stored.epoch === epoch && stored.time === date.getTime())
+    return stored.serial;
+  return computedSerial(date, epoch);
+}
+
+function computedSerial(date: Date, epoch: DateEpoch): number {
   if (epoch === 1904) return (date.getTime() - EPOCH_1904_UTC) / MS_PER_DAY;
   const days = (date.getTime() - EPOCH_1900_UTC) / MS_PER_DAY;
   // Days at or below the phantom (1900-02-28 is day 60 from the nominal epoch) are shifted
@@ -68,9 +85,13 @@ export function dateToSerial(date: Date, epoch: DateEpoch): number {
  * consecutive serials map to consecutive days.
  */
 export function serialToDate(serial: number, epoch: DateEpoch): Date {
-  if (epoch === 1904) return new Date(EPOCH_1904_UTC + serial * MS_PER_DAY);
-  const dayOffset = serial < PHANTOM_SERIAL ? serial + 1 : serial;
-  return new Date(EPOCH_1900_UTC + dayOffset * MS_PER_DAY);
+  const dayOffset = epoch === 1900 && serial < PHANTOM_SERIAL ? serial + 1 : serial;
+  const date = new Date(
+    (epoch === 1904 ? EPOCH_1904_UTC : EPOCH_1900_UTC) + dayOffset * MS_PER_DAY,
+  );
+  if (computedSerial(date, epoch) !== serial)
+    storedSerials.set(date, {serial, time: date.getTime(), epoch});
+  return date;
 }
 
 /**

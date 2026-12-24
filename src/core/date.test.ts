@@ -90,3 +90,15 @@ test('isDateFormat rejects number, currency, percent, and text codes', () => {
     assert.equal(isDateFormat(code), false, `${code} should not be a date format`);
   }
 });
+
+test('a serial a Date cannot hold is given back as it was read', () => {
+  for (const serial of [60, 60.25, 0.64604166, 43210.123456789]) {
+    const date = serialToDate(serial, 1900);
+    assert.equal(dateToSerial(date, 1900), serial);
+    // Another instant, another workbook's date system or a copy is the date alone.
+    assert.notEqual(dateToSerial(new Date(date), 1900), serial);
+    assert.notEqual(dateToSerial(date, 1904), serial);
+    date.setUTCDate(date.getUTCDate() + 1);
+    assert.notEqual(dateToSerial(date, 1900), serial);
+  }
+});
