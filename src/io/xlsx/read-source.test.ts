@@ -178,3 +178,37 @@ test('an index of more cells than the first array holds is exact', () => {
   assert.equal(worksheetSourceCell(source, 700, 1), '<c r="A700"><v>699</v></c>');
   assert.equal(indexSharedStrings(`<sst>${'<si><t>x</t></si>'.repeat(1500)}</sst>`).length, 3000);
 });
+
+test('ten million cells or strings with nothing in them are refused at that', () => {
+  const start = performance.now();
+  const cells = foreignSheet(`<row><c r="A1"/></row><row>${'<c/>'.repeat(16000)}</row>`);
+  assert.equal(indexWorksheetSource(cells).cellCount, 16001);
+  const empty = `<row>${'<c/>'.repeat(16000)}</row>`.repeat(700);
+  assert.throws(() => indexWorksheetSource(foreignSheet(empty)), /too many cells: 10000000/);
+  assert.throws(() => indexSharedStrings(`<sst>${'<si/>'.repeat(11_000_000)}</sst>`), /too many/);
+  assert.ok(performance.now() - start < 20_000);
+});
+
+test('cells read by character are the ones the general scanner reads', () => {
+  const spellings = [
+    '<c><v>1</v></c>',
+    '<c/>',
+    '<c r="D1" s="1" t="s"><v>1</v></c>',
+    '<c s="1"/>',
+    '<c r="G1" t="str" ><f>A1</f><v>1</v></c>',
+    '<c><f>A1</f></c>',
+    '<c s="2" r="J1"/>',
+    '<c r="K1" vm="1"/>',
+  ];
+  const xml = foreignSheet(`<row r="1">${spellings.join('')}</row>`);
+  const indexed = indexWorksheetSource(xml);
+  // A comment sends every cell through the general scanner.
+  const general = indexWorksheetSource(xml.replace('<sheetData>', '<sheetData><!-- -->'));
+  assert.deepEqual(
+    [...indexed.cells].filter((_, index) => index % 3 === 0),
+    [1, 2, 4, 5, 7, 8, 10, 11],
+  );
+  assert.equal(indexed.metadataXml, general.metadataXml.replace('<!-- -->', ''));
+  for (const [index, cell] of spellings.entries())
+    assert.equal(xml.slice(indexed.cells[index * 3 + 1], indexed.cells[index * 3 + 2]), cell);
+});

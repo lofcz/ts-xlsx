@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import {strToU8, zipSync} from 'fflate';
+import {strFromU8, strToU8, zipSync} from 'fflate';
 
 import {inflatePackage} from './inflate.ts';
 
@@ -152,5 +152,97 @@ test('an entry name that cannot be a part name is refused, not normalised', () =
       {name: 'PackageReadError', message: /illegal part name/},
       name,
     );
+  }
+});
+
+// ── What XML may inflate to ─────────────────────────────────────────────────────────────────────────
+
+const MIB = 1024 * 1024;
+const LARGE_CAP = 512 * MIB;
+const SHEET = 'xl/worksheets/sheet1.xml';
+
+// Forge the uncompressed size of an archive's one entry, in both of its headers.
+function declaring(archive: Uint8Array, size: number): Uint8Array {
+  const forged = archive.slice();
+  const view = new DataView(forged.buffer);
+  view.setUint32(22, size, true);
+  const directory = view.getUint32(forged.length - 6, true);
+  view.setUint32(directory + 24, size, true);
+  return forged;
+}
+
+const bomb = zipSync({[SHEET]: strToU8('<c/>'.repeat(40 * MIB))}, {level: 9});
+
+test('a sheet that declares what no workbook inflates to is refused before it is inflated', () => {
+  // Its data is gone: only what the directory says can be the reason.
+  const hollow = bomb.slice();
+  hollow.fill(0xff, 60, 5000);
+  assert.throws(() => inflatePackage(hollow, LARGE_CAP), {
+    name: 'PackageReadError',
+    message: /refusing to inflate: .*sheet1.xml" is \d+ times its size/,
+  });
+});
+
+test('a sheet that declares less is refused for its elements, long before the cap', () => {
+  assert.throws(() => inflatePackage(declaring(bomb, 1000), LARGE_CAP), {
+    name: 'PackageReadError',
+    message: /refusing to inflate: too many elements/,
+  });
+});
+
+test('a long text repeated in a part of XML is no bomb, nor is a picture of one colour', () => {
+  const text = strToU8(`<c><is><t>${'text '.repeat(200)}</t></is></c>`.repeat(30_000));
+  const pixels = new Uint8Array(140 * MIB);
+  const files = inflatePackage(zipSync({[SHEET]: text, 'xl/media/a.bmp': pixels}), LARGE_CAP);
+  assert.equal(files[SHEET]?.length, text.length);
+  assert.equal(files['xl/media/a.bmp']?.length, pixels.length);
+});
+
+test('a size declared too small or too large leaves the data as it is', () => {
+  const bytes = strToU8(Array.from({length: 40_000}, (_, index) => `<v>${index}</v>`).join(''));
+  const archive = zipSync({[SHEET]: bytes});
+  for (const size of [0, 1, bytes.length - 1, bytes.length + 1, 0x7fff_ffff])
+    assert.deepEqual(inflatePackage(declaring(archive, size), GENEROUS_CAP)[SHEET], bytes);
+});
+
+// An archive written as a stream: the sizes are behind the data and in the directory.
+function streamed(archive: Uint8Array, signed: boolean): Uint8Array {
+  const view = new DataView(archive.buffer, archive.byteOffset);
+  const end = archive.length - 22,
+    directory = view.getUint32(end + 16, true);
+  const descriptor = [...archive.subarray(14, 26)];
+  const behind = signed ? [0x50, 0x4b, 0x07, 0x08, ...descriptor] : descriptor;
+  const result = Uint8Array.from([
+    ...archive.subarray(0, directory),
+    ...behind,
+    ...archive.subarray(directory),
+  ]);
+  const forged = new DataView(result.buffer);
+  forged.setUint16(6, 8, true);
+  result.fill(0, 14, 26);
+  forged.setUint16(directory + behind.length + 8, 8, true);
+  forged.setUint32(end + behind.length + 16, directory + behind.length, true);
+  return result;
+}
+
+test('an entry written as a stream ends where the directory says, whatever its bytes spell', () => {
+  // Stored, so that the signatures of a descriptor, a directory and a header stand in the data.
+  const spelled = strToU8('PK\x07\x08 PK\x01\x02 PK\x03\x04 PK\x07\x08'.repeat(20));
+  for (const signed of [true, false])
+    for (const level of [0, 6] as const) {
+      const archive = streamed(zipSync({'a.bin': spelled}, {level}), signed);
+      const files = inflatePackage(archive, GENEROUS_CAP);
+      assert.deepEqual(Object.keys(files), ['a.bin']);
+      assert.equal(strFromU8(files['a.bin'] ?? new Uint8Array(), true), strFromU8(spelled, true));
+    }
+});
+
+test('an archive without its directory is still read by the headers of its entries', () => {
+  const bytes = noise(50_000);
+  for (const archive of [zipSync({'a.bin': bytes}), streamed(zipSync({'a.bin': bytes}), true)]) {
+    const view = new DataView(archive.buffer, archive.byteOffset);
+    const cut = archive.subarray(0, view.getUint32(archive.length - 6, true));
+    const ended = Uint8Array.from([...cut, 0x50, 0x4b, 0x01, 0x02, ...new Uint8Array(8)]);
+    assert.deepEqual(inflatePackage(ended, GENEROUS_CAP)['a.bin'], bytes);
   }
 });

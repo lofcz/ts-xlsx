@@ -32,6 +32,9 @@ ExcelJS-to-`ts-xlsx` rewrite, is recorded in `git log` and the [ADR series](docs
 - **Shapes sharing an id were written once, and shapes without an id twice.**
 - **Indexing a worksheet source had no bound on its cells**, so a small hostile package could end the process.
   `indexWorksheetSource`, `readXlsxSource` and `indexSharedStrings` refuse more than 40 million cells or strings.
+- **A small package of a hundred million empty elements took seconds and over a gigabyte to refuse.** Every reader
+  now refuses a part of XML that inflates to what no workbook holds, before it is inflated where the package says
+  so and early in it where the package lies. Opening a large workbook takes less memory.
 - **`mergeXlsxEdits` wrote a text into every cell that shows it**, which made a workbook of long repeated texts
   too large to save. It writes a shared string table, and keeps the readings Excel stores beside Japanese text.
 - **A dialog sheet came back as an empty worksheet.** It is written as the dialog sheet it was, with its
