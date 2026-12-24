@@ -34,13 +34,48 @@ export interface XlsxSource {
   })[];
 }
 
+/**
+ * The most cells, or pooled strings, a package is indexed for. A cell Excel writes takes 14 bytes or more, so
+ * a package within the default bound on its unpacked size holds fewer; a hostile one packs a hundred million
+ * empty elements into two megabytes, and the index of those would take the memory before anything is read.
+ */
+const MAX_INDEXED = 40_000_000;
+
+/** Numbers appended in groups of a fixed size to a typed array that grows by doubling. */
+class Offsets {
+  #values = new Uint32Array(1024);
+  #length = 0;
+
+  get length(): number {
+    return this.#length;
+  }
+
+  push(...group: readonly [number, number, number?]): void {
+    if (this.#length + 3 > this.#values.length) {
+      const grown = new Uint32Array(this.#values.length * 2);
+      grown.set(this.#values);
+      this.#values = grown;
+    }
+    for (const value of group) if (value !== undefined) this.#values[this.#length++] = value;
+  }
+
+  /** The numbers, in an array of exactly their size. */
+  result(): Uint32Array {
+    return this.#values.slice(0, this.#length);
+  }
+}
+
 /** Pairs of start/end offsets for shared string items in document order.
  * Consumers can slice one complete `si` element without decoding the rest of the pool.
  */
 export function indexSharedStrings(xml: string): Uint32Array {
-  const offsets: number[] = [];
-  for (const item of elementRanges(xml, 'si')) offsets.push(item.start, item.end);
-  return Uint32Array.from(offsets);
+  const offsets = new Offsets();
+  for (const item of elementRanges(xml, 'si')) {
+    if (offsets.length >= MAX_INDEXED * 2)
+      throw new XmlParseError(`The workbook has more than ${MAX_INDEXED} shared strings`);
+    offsets.push(item.start, item.end);
+  }
+  return offsets.result();
 }
 
 /** Open the package once and index worksheet rows for on-demand cell decoding. */
@@ -56,13 +91,16 @@ export function readXlsxSource(data: Uint8Array, options: ReadPackageOptions = {
   parseXml(opened.workbookXml, pass.handlers);
   const rels = readPartRelationships(opened.documentPath, opened.pkg.partText);
   const worksheets: XlsxSource['worksheets'][number][] = [];
+  let room = MAX_INDEXED;
   for (const sheet of pass.result()) {
     const rel = rels.byId(sheet.relId);
     if (rel === undefined || rel.external || !rel.type.endsWith('/worksheet')) continue;
     const path = opened.pkg.partKey(rels.pathOf(rel.target));
     const xml = path === undefined ? undefined : opened.pkg.partText(path);
     if (path !== undefined && xml !== undefined) {
-      worksheets.push({...indexWorksheetSource(xml), name: sheet.name, path});
+      const source = indexCells(xml, room);
+      room -= source.cellCount;
+      worksheets.push({...source, name: sheet.name, path});
     }
   }
   return {files: opened.files, worksheets};
@@ -70,8 +108,13 @@ export function readXlsxSource(data: Uint8Array, options: ReadPackageOptions = {
 
 /** Index source locations without parsing strings, numbers or style records. */
 export function indexWorksheetSource(xml: string): WorksheetSource {
-  const rows: number[] = [];
-  const cells: number[] = [];
+  return indexCells(xml, MAX_INDEXED);
+}
+
+/** {@link indexWorksheetSource} for at most `room` cells, what is left of a workbook's bound. */
+export function indexCells(xml: string, room: number): WorksheetSource {
+  const rows = new Offsets();
+  const cells = new Offsets();
   const rowCellStarts: number[] = [];
   const metadata: string[] = [];
   let dataStart = -1;
@@ -93,7 +136,9 @@ export function indexWorksheetSource(xml: string): WorksheetSource {
   const completeRow = (end: number): void => {
     rows.push(row, rowStart, end);
     if (keepRow || rowCells.length > 0) {
-      metadata.push(rowOpen, ...rowCells, `</${rowName}>`);
+      metadata.push(rowOpen);
+      for (const cell of rowCells) metadata.push(cell);
+      metadata.push(`</${rowName}>`);
     }
     rowStart = -1;
     rowCells = [];
@@ -127,7 +172,7 @@ export function indexWorksheetSource(xml: string): WorksheetSource {
         for (let i = 0; i < letters.length; i++) column = column * 26 + letters.charCodeAt(i) - 64;
         if (column > MAX_COLUMN) throw new XmlParseError('Invalid worksheet source column');
         columnCount = Math.max(columnCount, column);
-        cellCount++;
+        if (++cellCount > room) throw tooManyCells();
         const openEnd = compactCell.lastIndex;
         offset = openEnd;
         if (match[2] !== '/') {
@@ -206,7 +251,7 @@ export function indexWorksheetSource(xml: string): WorksheetSource {
         if (column < 1 || column > MAX_COLUMN)
           throw new XmlParseError('Invalid worksheet source column');
         columnCount = Math.max(columnCount, column);
-        cellCount++;
+        if (++cellCount > room) throw tooManyCells();
         cellStart = tag.selfClosing ? -1 : lt;
         if (tag.selfClosing) cells.push(column, lt, offset);
         cellOpenEnd = offset;
@@ -236,14 +281,17 @@ export function indexWorksheetSource(xml: string): WorksheetSource {
     xml,
     metadataXml:
       dataStart < 0 ? xml : xml.slice(0, dataStart) + metadata.join('') + xml.slice(dataEnd),
-    rows: Uint32Array.from(rows),
-    cells: Uint32Array.from(cells),
+    rows: rows.result(),
+    cells: cells.result(),
     rowCellStarts: Uint32Array.from([...rowCellStarts, cells.length / 3]),
     rowCount,
     columnCount,
     cellCount,
   };
 }
+
+const tooManyCells = (): XmlParseError =>
+  new XmlParseError(`The workbook has more than ${MAX_INDEXED} cells`);
 
 /** Read one raw row, using its 1-based worksheet number; absent rows return undefined. */
 export function worksheetSourceRow(source: WorksheetSource, row: number): string | undefined {

@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
 import {Workbook} from '../../core/workbook.ts';
+import {XmlParseError} from '../../xml/errors.ts';
 import {foreignPackage, foreignSheet, SHEET1} from './package.test-support.ts';
 import {
+  indexCells,
   indexWorksheetSource,
   indexSharedStrings,
   readXlsxSource,
@@ -153,4 +155,26 @@ test('compact cell indexing rejects invalid columns and truncated cell bodies', 
     () => indexWorksheetSource(foreignSheet('<row><c r="A1"><v>1</v></row>')),
     /Unclosed/,
   );
+});
+
+test('more cells than a workbook may hold are refused, however they are spelled', () => {
+  for (const cells of ['<c r="A1"/><c r="B1"/><c r="C1"/>', '<c/><c/><c/>']) {
+    const xml = foreignSheet(`<row>${cells}</row>`);
+    assert.equal(indexCells(xml, 3).cellCount, 3);
+    assert.throws(() => indexCells(xml, 2), XmlParseError);
+  }
+});
+
+test('an index of more cells than the first array holds is exact', () => {
+  const body = Array.from(
+    {length: 700},
+    (_, row) =>
+      `<row r="${row + 1}"><c r="A${row + 1}"><v>${row}</v></c><c r="C${row + 1}"/></row>`,
+  ).join('');
+  const source = indexWorksheetSource(foreignSheet(body));
+  assert.equal(source.cells.length, 1400 * 3);
+  assert.equal(source.rows.length, 700 * 3);
+  assert.equal(source.rowCellStarts.at(-1), 1400);
+  assert.equal(worksheetSourceCell(source, 700, 1), '<c r="A700"><v>699</v></c>');
+  assert.equal(indexSharedStrings(`<sst>${'<si><t>x</t></si>'.repeat(1500)}</sst>`).length, 3000);
 });

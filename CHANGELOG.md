@@ -30,6 +30,8 @@ ExcelJS-to-`ts-xlsx` rewrite, is recorded in `git log` and the [ADR series](docs
 - **A sheet added by the editor could show the drawing of another sheet, and a picture added to one sheet that
   of another**, when their parts had the same name.
 - **Shapes sharing an id were written once, and shapes without an id twice.**
+- **Indexing a worksheet source had no bound on its cells**, so a small hostile package could end the process.
+  `indexWorksheetSource`, `readXlsxSource` and `indexSharedStrings` refuse more than 40 million cells or strings.
 - **`mergeXlsxEdits` wrote a text into every cell that shows it**, which made a workbook of long repeated texts
   too large to save. It writes a shared string table, and keeps the readings Excel stores beside Japanese text.
 - **A dialog sheet came back as an empty worksheet.** It is written as the dialog sheet it was, with its
