@@ -26,6 +26,10 @@ ExcelJS-to-`ts-xlsx` rewrite, is recorded in `git log` and the [ADR series](docs
   to it.
 - **`mergeXlsxEdits` opened the merged workbook on the wrong sheet** when the editor showed fewer sheets than
   the source has.
+- **Built-in number formats were written as custom ones.** A short date no longer followed the regional
+  settings Excel shows it by, so 29.2.2000 became 02-29-00 for everybody. A code of the built-in table is
+  written with its built-in id and without an entry; an entry a file declares itself with the same code stays
+  custom.
 - **`xl/richData/rdRichValueTypes.xml` was dropped** from a workbook that has rich values.
 - **A cell with no fill or border inside a named style that has one took it back on the second round trip.** A
   merge did the same to a cell whose fill or border the editor had cleared.

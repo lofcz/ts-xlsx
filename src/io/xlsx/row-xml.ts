@@ -14,7 +14,14 @@ import {type DateEpoch, DEFAULT_DATE_NUMFMT, dateToSerial} from '../../core/date
 import {mangleFormula} from '../../core/formula.ts';
 import {COLUMN_FORMAT, NAMED_STYLE_ID, PLAIN_FACETS} from '../../core/internal.ts';
 import {modelEqual} from '../../core/model-patch.ts';
-import {CELL_STYLE_FACETS, type CellStyle, type Fill, pickStyleFacets} from '../../core/style.ts';
+import {
+  CELL_STYLE_FACETS,
+  type CellStyle,
+  type Fill,
+  numFmtSourceOf,
+  pickStyleFacets,
+  setNumFmtSource,
+} from '../../core/style.ts';
 import {
   type FormulaResult,
   detectValueType,
@@ -253,6 +260,7 @@ function composeCellStyle(
   // A bare Date carries no format of its own, so it renders as a raw serial and reads back as a
   // number unless we apply a date format. An explicit cell/column format wins.
   style.numFmt = cell.numFmt ?? colDef?.numFmt ?? dateDefaultNumFmt(cell.value);
+  setNumFmtSource(style, numFmtSourceOf(cell.numFmt === undefined ? colDef : cell));
   if (cell.quotePrefix !== undefined) style.quotePrefix = cell.quotePrefix;
   // Preserved so a round-trip keeps the cell tied to its named style rather than flattening it into
   // a purely-direct format.

@@ -17,7 +17,13 @@
 // into its own id table, and an aligned/protected xf carries them as body children in that order.
 // An unstyled cell/row/column resolves to xf 0.
 
-import {type Border, type Fill, type Font} from '../../core/style.ts';
+import {
+  type Border,
+  type Fill,
+  type Font,
+  type NumFmtSource,
+  numFmtSourceOf,
+} from '../../core/style.ts';
 import {TABLE_STYLE_ELEMENT_TYPES, type TableStyle} from '../../core/table-style.ts';
 import type {
   DifferentialStyle,
@@ -25,7 +31,7 @@ import type {
   TableStyleTable,
 } from '../../core/workbook-styles.ts';
 import {escapeAttr, escapeFormatCode, nonDefaultNumAttr, XML_DECLARATION} from '../../xml/xml.ts';
-import type {XfStyle} from '../style/xf-style.ts';
+import {builtinNumFmtId, type XfStyle} from '../style/xf-style.ts';
 import {fontXml} from './font-xml.ts';
 import {MARKUP_COMPATIBILITY_NS, SPREADSHEETML_NS} from './namespaces.ts';
 import {
@@ -246,7 +252,7 @@ export class StyleRegistry {
     // format is dropped to the General format rather than corrupting the file.
     const numFmtId =
       typeof style.numFmt === 'string' && style.numFmt !== ''
-        ? this.#internNumFmt(style.numFmt)
+        ? this.#internNumFmt(style.numFmt, numFmtSourceOf(style))
         : 0;
     const fontId = style.font ? this.#internFont(style.font) : 0;
     const borderId = style.border ? this.#internBorder(style.border) : 0;
@@ -393,8 +399,11 @@ export class StyleRegistry {
     return this.#fills.intern(xml, xml);
   }
 
-  #internNumFmt(code: string): number {
-    return this.#numFmts.intern(code, code);
+  // A format of the built-in table goes by its id, and needs no entry (ECMA-376 18.8.30). One that a file
+  // spelled as a custom entry of the same code stays custom.
+  #internNumFmt(code: string, source: NumFmtSource | undefined): number {
+    const builtin = source === undefined ? builtinNumFmtId(code) : source.id;
+    return builtin ?? this.#numFmts.intern(code, code);
   }
 
   // A font whose partial carries no facet that differs from the default contributes nothing

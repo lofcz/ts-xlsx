@@ -8,12 +8,13 @@
 // each hands back the same {@link StyleTable}.
 
 import {applyCellStyle, type Cell} from '../../core/cell.ts';
-import {COLUMN_FORMAT, NAMED_STYLE_ID, PLAIN_FACETS} from '../../core/internal.ts';
+import {COLUMN_FORMAT, NAMED_STYLE_ID, NUMFMT_SOURCE, PLAIN_FACETS} from '../../core/internal.ts';
 import {
   type Border,
   type CellStyle,
   type Fill,
   type Font,
+  type NumFmtSource,
   type PlainFacet,
   type Protection,
   assignStyleFacets,
@@ -39,6 +40,7 @@ export interface XfStyle extends Readonly<CellStyle> {
   readonly quotePrefix?: boolean;
   /** The `xfId` link into the named-style layer (`cellStyleXfs`); absent for the Normal default (0). */
   readonly xfId?: number;
+  [NUMFMT_SOURCE]?: NumFmtSource | undefined;
   /** The facets the format sets back to none where its named style has one. */
   readonly plain?: readonly PlainFacet[];
 }
@@ -106,8 +108,9 @@ export type ResolvedXfTables = Omit<StyleTable, 'preserved'>;
 
 // ECMA-376 reserves numFmt ids below 164 for formats every consumer knows implicitly, so a
 // foreign file may name one with no <numFmt> entry. This maps the standard ids to their
-// codes; id 0 (General) and any unknown id resolve to no format. The writer never emits
-// these, since it always defines a custom id, but reading them keeps foreign files faithful.
+// codes; id 0 (General) and any unknown id resolve to no format. The writer names a format of
+// the table by its id too: Excel shows ids 14, 22, 27 to 36 and 50 to 58 by the reader's regional settings,
+// which a custom entry spelling out the same code would take away.
 const BUILTIN_NUMFMTS: ReadonlyMap<number, string> = new Map([
   [1, '0'],
   [2, '0.00'],
@@ -170,6 +173,29 @@ const BUILTIN_NUMFMTS: ReadonlyMap<number, string> = new Map([
 export function numFmtCodeFor(id: number, custom: ReadonlyMap<number, string>): string | undefined {
   if (id === 0) return undefined;
   return custom.get(id) ?? BUILTIN_NUMFMTS.get(id);
+}
+
+// The id each built-in code is written with. Several of the locale's ids share a code; the first stands for
+// a code nobody read from a file.
+const BUILTIN_NUMFMT_IDS = new Map([...BUILTIN_NUMFMTS].reverse().map(([id, code]) => [code, id]));
+
+/** The built-in id of a format code, or undefined for a code that needs an entry of its own. */
+export function builtinNumFmtId(code: string): number | undefined {
+  return BUILTIN_NUMFMT_IDS.get(code);
+}
+
+/**
+ * How a file spelled the number format an id denotes, where its code alone would be written otherwise: a
+ * custom entry with the code of a built-in format, or one of several built-in ids sharing a code.
+ */
+export function numFmtSourceFor(
+  id: number,
+  custom: ReadonlyMap<number, string>,
+): NumFmtSource | undefined {
+  const code = numFmtCodeFor(id, custom);
+  if (code === undefined) return undefined;
+  const own = code === BUILTIN_NUMFMTS.get(id) ? id : undefined;
+  return own === builtinNumFmtId(code) ? undefined : {code, id: own};
 }
 
 /**
@@ -275,6 +301,7 @@ export function resolveStyleTable(tables: {
     const named = xf.xfId === undefined ? undefined : namedXfs[xf.xfId];
     if (named === undefined) return xf;
     const base: {-readonly [K in keyof XfStyle]?: XfStyle[K]} = omitPlain(named);
+    if (xf.numFmt !== undefined) delete base[NUMFMT_SOURCE];
     const kept: PlainFacet[] = [];
     for (const facet of plain ?? []) {
       if (facet !== 'numFmt' && base[facet] !== undefined) kept.push(facet);

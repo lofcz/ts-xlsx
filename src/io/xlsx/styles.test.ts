@@ -244,12 +244,12 @@ test('an ARGB that is neither 6 nor 8 hex digits is rejected at the API surface'
 
 test('a custom number format is defined in <numFmts> from id 164 and referenced by its xf', () => {
   const styles = registry();
-  styles.styleId({numFmt: '0.00%'});
+  styles.styleId({numFmt: '0.000%'});
   styles.styleId({numFmt: '"$"#,##0.00'});
   const xml = styles.toXml();
 
   assert.match(xml, /<numFmts count="2">/);
-  assert.match(xml, /<numFmt numFmtId="164" formatCode="0.00%"\/>/);
+  assert.match(xml, /<numFmt numFmtId="164" formatCode="0.000%"\/>/);
   // A quoted currency literal survives with its markup-significant characters escaped.
   assert.match(xml, /<numFmt numFmtId="165" formatCode="&quot;\$&quot;#,##0.00"\/>/);
   // The referencing xf names the custom id and flags applyNumberFormat.

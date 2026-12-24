@@ -37,7 +37,8 @@ ordering is a function of the reader's locale, not the file.
      misled into thinking a concrete localized code was stored.
   3. Expand against a caller-supplied locale, defaulting to canonical English.
 - Whatever is chosen, the write side must round-trip the **builtin id**, not a lossy re-expanded
-  string that pins a locale the file never declared.
+  string that pins a locale the file never declared. It does: a code of the built-in table is written with
+  its id, and one a file declared as a custom entry of its own stays custom.
 
 ## Open questions
 

@@ -94,7 +94,8 @@ type BorderStyle =
 <sub>type</sub>
 
 Everything a cell's *formatting* is, which is the six [`CellStyle`](./styles.md#cellstyle) facets plus those only a cell
-can carry: the quote-prefix flag, the link to a named cell style, and what of its column and of that style it does without.
+can carry: the quote-prefix flag, the link to a named cell style, what of its column and of that style
+it does without, and how its number format was spelled in the file.
 
 The first two extras are on the cell's `xf` record exactly as the six are, and are written and read back
 exactly as the six are, but they sat outside the tuple, so every copy path driven by the tuple
@@ -109,6 +110,7 @@ type CellContent = CellStyle & {
   [NAMED_STYLE_ID]?: number | undefined;
   [COLUMN_FORMAT]?: Readonly<CellStyle> | undefined;
   [PLAIN_FACETS]?: readonly PlainFacet[] | undefined;
+  [NUMFMT_SOURCE]?: NumFmtSource | undefined;
 };
 ```
 

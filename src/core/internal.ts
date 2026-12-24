@@ -40,6 +40,13 @@ export const INTERNAL: unique symbol = Symbol('ts-xlsx codec channel');
 export const NAMED_STYLE_ID: unique symbol = Symbol('ts-xlsx named style link');
 
 /**
+ * Keys how the file a format was read from spelled its number format, on whatever carries the format: a
+ * `Cell`, a column, a named style. A code alone cannot tell a built-in format, which Excel shows by the
+ * reader's regional settings, from a custom one of the same text, which it shows as written.
+ */
+export const NUMFMT_SOURCE: unique symbol = Symbol('ts-xlsx number format as read');
+
+/**
  * Keys what of its named style a `Cell` read from a file sets back to none, a fill or a border. The cell has
  * no such facet, and neither has one that leaves it to the style, so the difference has to be told apart for
  * the write.

@@ -21,6 +21,7 @@ import {
   isBorderStyle,
   isFillPatternType,
   type Protection,
+  setNumFmtSource,
 } from '../../core/style.ts';
 import type {
   TableStyleDefinition,
@@ -48,6 +49,7 @@ import {
 import {
   NO_PRESERVED_STYLE_TABLES,
   numFmtCodeFor,
+  numFmtSourceFor,
   type DirectXf,
   type PreservedStyleTables,
   protectionFrom,
@@ -430,10 +432,12 @@ function resolveXf(attrs: XmlAttributes, deps: XfDeps, captureXfId: boolean): Xf
   // Border id 0 is the empty default; only a custom border (id > 0) is an explicit one.
   const borderId = numInteger(attrs.borderId, 1);
   const border = borderId !== undefined ? deps.borders[borderId] : undefined;
+  const numFmtId = numInteger(attrs.numFmtId, 1);
   const numFmt = resolveNumFmt(attrs.numFmtId, deps.numFmtCodes);
   const draft: XfDraft = {};
   if (fill) draft.fill = fill;
   if (numFmt !== undefined) draft.numFmt = numFmt;
+  if (numFmtId !== undefined) setNumFmtSource(draft, numFmtSourceFor(numFmtId, deps.numFmtCodes));
   if (font) draft.font = font;
   if (border) draft.border = border;
   // The quote-prefix flag is an attribute on the xf itself (no shared sub-table); carry it only when

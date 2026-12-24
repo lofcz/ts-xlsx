@@ -6,7 +6,7 @@
 // through the value model so the cell's `type` is always consistent with what it holds.
 
 import {assertColumnInBounds, assertRowInBounds, encodeAddress} from './address.ts';
-import {COLUMN_FORMAT, NAMED_STYLE_ID, PLAIN_FACETS} from './internal.ts';
+import {COLUMN_FORMAT, NAMED_STYLE_ID, NUMFMT_SOURCE, PLAIN_FACETS} from './internal.ts';
 import {
   type Alignment,
   assignContentFacets,
@@ -16,6 +16,7 @@ import {
   type CellStyle,
   type Fill,
   type Font,
+  type NumFmtSource,
   type PlainFacet,
   type Protection,
 } from './style.ts';
@@ -52,6 +53,7 @@ export class Cell {
   #namedStyleId: number | undefined;
   #columnFormat: Readonly<CellStyle> | undefined;
   #plainFacets: readonly PlainFacet[] | undefined;
+  #numFmtSource: NumFmtSource | undefined;
   #note: string | undefined;
 
   /** @throws RangeError unless both axes are integers within Excel's grid. */
@@ -269,6 +271,15 @@ export class Cell {
 
   set [PLAIN_FACETS](facets: readonly PlainFacet[] | undefined) {
     this.#plainFacets = facets;
+  }
+
+  /** How the file this cell was read from spelled its number format. See {@link NUMFMT_SOURCE}. */
+  get [NUMFMT_SOURCE](): NumFmtSource | undefined {
+    return this.#numFmtSource;
+  }
+
+  set [NUMFMT_SOURCE](source: NumFmtSource | undefined) {
+    this.#numFmtSource = source;
   }
 
   /**

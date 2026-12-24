@@ -22,11 +22,13 @@ import {
   type Font,
   type HorizontalAlignment,
   type Protection,
+  setNumFmtSource,
   type UnderlineStyle,
   type VerticalAlignment,
 } from '../../core/style.ts';
 import {
   numFmtCodeFor,
+  numFmtSourceFor,
   NO_PRESERVED_STYLE_TABLES,
   protectionFrom,
   resolveStyleTable,
@@ -130,6 +132,7 @@ function readXf(reader: RecordReader, deps: XfDeps, isDirect: boolean): DirectXf
 
   const draft: {-readonly [K in keyof DirectXf]?: DirectXf[K]} = {};
   if (numFmt !== undefined) draft.numFmt = numFmt;
+  setNumFmtSource(draft, numFmtSourceFor(formatId, deps.numFmtCodes));
   if (font) draft.font = font;
   if (fill) draft.fill = fill;
   if (border) draft.border = border;

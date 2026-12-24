@@ -7,7 +7,13 @@
 import {tokenSet, tokenSetOf} from '../token-set.ts';
 import {type ClonePlan, cloneWith} from './clone.ts';
 import {copyKeyIfPresent} from './containers.ts';
-import {type AssertNever, COLUMN_FORMAT, NAMED_STYLE_ID, PLAIN_FACETS} from './internal.ts';
+import {
+  type AssertNever,
+  COLUMN_FORMAT,
+  NAMED_STYLE_ID,
+  NUMFMT_SOURCE,
+  PLAIN_FACETS,
+} from './internal.ts';
 
 /** Underline can be a plain flag or one of Excel's named underline styles. */
 export type UnderlineStyle =
@@ -549,12 +555,36 @@ const CELL_STYLE_FACET_KEYS: Record<keyof CellStyle, true> = {
 /** The names of the {@link CellStyle} facets, for helpers that copy the tuple facet-by-facet. */
 export const CELL_STYLE_FACETS = Object.keys(CELL_STYLE_FACET_KEYS) as (keyof CellStyle)[];
 
+/** The id a file gave a number format: a built-in one, or `undefined` for a custom entry of its own. */
+export interface NumFmtSource {
+  /** The code the id stood for. Once the format's code is another, the source no longer speaks of it. */
+  readonly code: string;
+  readonly id: number | undefined;
+}
+
+/** A format that may carry the {@link NUMFMT_SOURCE} of its number format. */
+export type SourcedStyle = CellStyle & {[NUMFMT_SOURCE]?: NumFmtSource | undefined};
+
+/** The source of a format's number format, unless the format was given another code since. */
+export function numFmtSourceOf(
+  style: Readonly<SourcedStyle> | undefined,
+): NumFmtSource | undefined {
+  const source = style?.[NUMFMT_SOURCE];
+  return source !== undefined && source.code === style?.numFmt ? source : undefined;
+}
+
+/** Give a format the source of the number format it was given, or none. */
+export function setNumFmtSource(target: SourcedStyle, source: NumFmtSource | undefined): void {
+  if (source !== undefined || target[NUMFMT_SOURCE] !== undefined) target[NUMFMT_SOURCE] = source;
+}
+
 /** A facet a cell can set back to none against its named style, beside the number format. */
 export type PlainFacet = 'fill' | 'border';
 
 /**
  * Everything a cell's *formatting* is, which is the six {@link CellStyle} facets plus those only a cell
- * can carry: the quote-prefix flag, the link to a named cell style, and what of its column and of that style it does without.
+ * can carry: the quote-prefix flag, the link to a named cell style, what of its column and of that style
+ * it does without, and how its number format was spelled in the file.
  *
  * The first two extras are on the cell's `xf` record exactly as the six are, and are written and read back
  * exactly as the six are, but they sat outside the tuple, so every copy path driven by the tuple
@@ -568,6 +598,7 @@ export type CellContent = CellStyle & {
   [NAMED_STYLE_ID]?: number | undefined;
   [COLUMN_FORMAT]?: Readonly<CellStyle> | undefined;
   [PLAIN_FACETS]?: readonly PlainFacet[] | undefined;
+  [NUMFMT_SOURCE]?: NumFmtSource | undefined;
 };
 
 // One entry per cell-only facet, on the same terms as CELL_STYLE_FACET_KEYS: the Record shape is what
@@ -577,6 +608,7 @@ const CELL_CONTENT_ONLY_KEYS: Record<Exclude<keyof CellContent, keyof CellStyle>
   [NAMED_STYLE_ID]: true,
   [COLUMN_FORMAT]: true,
   [PLAIN_FACETS]: true,
+  [NUMFMT_SOURCE]: true,
 };
 
 /**
@@ -606,6 +638,7 @@ export function assignContentFacets(target: CellContent, source: Readonly<CellCo
  */
 export function assignStyleFacets(target: CellStyle, source: Readonly<CellStyle>): void {
   for (const facet of CELL_STYLE_FACETS) copyKeyIfPresent(target, source, facet);
+  if (source.numFmt !== undefined) setNumFmtSource(target, numFmtSourceOf(source));
 }
 
 /**
