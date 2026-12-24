@@ -131,11 +131,11 @@ jobs:
       # what keeps the property from depending on that coincidence.
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 24
+          node-version: 26
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
 
-      # Trusted publishing needs npm >= 11.5.1; Node 24 does not yet ship one that new.
+      # Trusted publishing needs npm >= 11.5.1; installed so that it does not depend on the one Node ships.
       # Pinned to the major that implements the OIDC exchange, not to `latest`, so a future
       # npm 12 cannot change how a release publishes without this line changing first.
       - name: Use an npm that can exchange an OIDC token
@@ -269,7 +269,7 @@ jobs:
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 24
+          node-version: 26
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
 
