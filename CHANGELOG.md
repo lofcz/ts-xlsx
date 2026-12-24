@@ -78,6 +78,8 @@ ExcelJS-to-`ts-xlsx` rewrite, is recorded in `git log` and the [ADR series](docs
 - **A date or time was written back rounded to the millisecond, and serial 60 as 59.** One nobody changed is
   now written as the number the file held.
 - **A workbook with tens of thousands of defined names took minutes to write.**
+- **A drawing a sheet has a relationship to but does not show was shown after a save** and dropped by
+  `mergeXlsxEdits`. It is kept, and stays unshown.
 - **Slicer and timeline styles, held in the extension list of the styles part, were dropped.**
 - **The slicers of a table were registered twice**, once in their own list and once in a pivot table's.
 - **A table with alternative text was not read**, and a write left it out.

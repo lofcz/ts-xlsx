@@ -17,11 +17,7 @@ import {tokenSet} from '../../token-set.ts';
 import {localName} from '../../xml/xml-scan.ts';
 import {xmlChild, xmlChildren, xmlText, xmlTree, type XmlNode} from '../../xml/xml-tree.ts';
 import {resolveRelativePart} from '../opc/part-paths.ts';
-import {
-  type PackageAccessors,
-  type PartRelationships,
-  readPartRelationships,
-} from '../opc/read-opc.ts';
+import {type PackageAccessors, readPartRelationships} from '../opc/read-opc.ts';
 import {parseChartEx} from './chart-ex-read.ts';
 import {CHARTEX_NS} from './chart-ex-xml.ts';
 import {importedShapes} from './shape-xml.ts';
@@ -314,10 +310,9 @@ function anchorPoint(node: XmlNode | undefined): AnchorPoint {
 /** Discover editable charts without taking ownership away from the preserved drawing graph. */
 export function readSheetCharts(
   pkg: PackageAccessors,
-  rels: PartRelationships,
+  path: string | undefined,
   sheet: Worksheet,
 ): void {
-  const path = rels.targetPath('drawing');
   if (!path) return;
   const drawing = pkg.partText(path);
   if (!drawing) return;

@@ -124,7 +124,7 @@ export function appendChartSheets(
     if (rels) parts[relsPathFor(path)] = rels;
     if (rels) {
       const drawingRel = xmlChildren(xmlTree(decoder.decode(rels)), 'Relationship').find(
-        (rel) => rel.attrs.Type === `${RELATIONSHIPS_NS}/drawing`,
+        (rel) => rel.attrs.Id === drawing.attrs['r:id'],
       );
       if (drawingRel?.attrs.Target) {
         const drawingPath = resolveRelativePart(oldPath, drawingRel.attrs.Target),

@@ -6,6 +6,7 @@ import {modelEqual} from '../../core/model-patch.ts';
 import type {Workbook} from '../../core/workbook.ts';
 import type {Worksheet} from '../../core/worksheet.ts';
 import {AuthoringError} from '../../errors.ts';
+import {isRelType} from '../../rel-type.ts';
 import {mergeXml} from '../../xml/xml-merge.ts';
 import {directChildRange, elementRange, openElements, parseXml} from '../../xml/xml-read.ts';
 import {xmlChild, xmlChildren, xmlSerialize, xmlTree, type XmlNode} from '../../xml/xml-tree.ts';
@@ -123,7 +124,16 @@ export function appendChartParts(
     const sheetPath = `xl/worksheets/sheet${index + 1}.xml`;
     const sheetRelsPath = relsPathFor(sheetPath);
     const sheetRels = parseRelationshipRecords(read(sheetRelsPath));
-    const drawing = sheetRels.find((rel) => rel.type === DRAWING_REL && !rel.external);
+    // A drawing the sheet only has a relationship to is not the one it shows, and stays as it is.
+    const unshown = sheet.preservedReferences.some(
+      (ref) => ref.element === undefined && isRelType(ref.relType, 'drawing'),
+    );
+    const shownId = unshown
+      ? directChildRange(read(sheetPath), 'worksheet', 'drawing')?.attrs['r:id']
+      : undefined;
+    const drawing = sheetRels.find(
+      (rel) => rel.type === DRAWING_REL && !rel.external && (!unshown || rel.id === shownId),
+    );
     let drawingPath: string;
     if (drawing === undefined) {
       drawingPath = allocate('xl/drawings', 'drawing');

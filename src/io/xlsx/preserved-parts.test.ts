@@ -1,9 +1,12 @@
 import {strict as assert} from 'node:assert';
 import {test} from 'node:test';
 
+import {strFromU8, strToU8, unzipSync, zipSync} from 'fflate';
+
 import {INTERNAL} from '../../core/internal.ts';
 import {Workbook} from '../../core/workbook.ts';
 import {AuthoringError} from '../../errors.ts';
+import {mergeXlsxEdits} from './merge-edits.ts';
 import {
   msRelationship,
   partBytes,
@@ -239,6 +242,49 @@ test('a drawing holding both a picture and a chart preserves the chart across re
     partNames(writeXlsx(readXlsx(out))).some((n) => /xl\/charts\/chart\d+\.xml$/.test(n)),
     'idempotent across a second round-trip',
   );
+});
+
+test('a drawing the sheet has a relationship to but does not show stays, and stays unshown', () => {
+  const unshown = (source: Uint8Array): Uint8Array => {
+    const parts = unzipSync(source);
+    const sheet = strFromU8(parts[SHEET1] ?? new Uint8Array());
+    parts[SHEET1] = strToU8(sheet.replace(/<drawing [^>]*>/, ''));
+    return zipSync(parts);
+  };
+  const pictureOnly = new Workbook();
+  pictureOnly
+    .addWorksheet('S')
+    .addImage(pictureOnly.addImage({buffer: PNG, extension: 'png'}), PICTURE_AT_A1);
+  for (const source of [writeXlsx(pictureOnly), shapeDrawingPackage(), mixedDrawingPackage()]) {
+    const hidden = unshown(source);
+    const drawing = partMatching(hidden, /^xl\/drawings\/drawing\d+\.xml$/);
+    const read = readXlsx(hidden);
+    const sheet = read.requireWorksheet('S');
+    assert.deepEqual([sheet.images.length, sheet.charts.length, sheet.shapes.length], [0, 0, 0]);
+    const saved = writeXlsx(read);
+    const sheets = [{name: 'S', originalName: 'S', baselineName: 'S'}];
+    for (const out of [saved, mergeXlsxEdits(hidden, saved, saved, {sheets}).data]) {
+      assert.equal(partMatching(out, /^xl\/drawings\/drawing\d+\.xml$/), drawing);
+      assert.doesNotMatch(partText(out, SHEET1), /<drawing /);
+      assert.match(partText(out, 'xl/worksheets/_rels/sheet1.xml.rels'), /relationships\/drawing"/);
+    }
+
+    // What is put on the sheet gets a drawing of its own, and it is the one shown.
+    sheet.addImage(read.addImage({buffer: PNG, extension: 'png'}), PICTURE_AT_A1);
+    sheet.addChart(
+      {type: 'column', series: [{name: 'Sales', values: {values: [1, 2]}}]},
+      {tl: {col: 5, row: 0}, ext: {width: 300, height: 200}},
+    );
+    const added = writeXlsx(read);
+    const drawings = partNames(added).filter((name) =>
+      /^xl\/drawings\/drawing\d+\.xml$/.test(name),
+    );
+    assert.equal(drawings.length, 2);
+    assert.ok(drawings.some((name) => partText(added, name) === drawing));
+    const again = readXlsx(added).requireWorksheet('S');
+    assert.equal(again.charts.length, 1);
+    assert.equal(again.preservedReferences.filter((ref) => ref.element === undefined).length, 1);
+  }
 });
 
 test('a header/footer image (legacyDrawingHF VML + media) and its &G token survive read→write', () => {

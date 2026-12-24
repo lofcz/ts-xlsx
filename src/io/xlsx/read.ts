@@ -67,6 +67,7 @@ import {
   pivotCacheRegistrationsPass,
   readWorkbookPreservedReferences,
   readWorkbookTheme,
+  shownDrawingPath,
   worksheetReferencePass,
 } from './read-parts.ts';
 import {parseSharedStrings} from './read-shared-strings.ts';
@@ -349,11 +350,11 @@ function readSheet(sheet: Worksheet, path: string | undefined, context: SheetRea
   const comments = readSheetComments(sheetRels);
   if (comments !== undefined) applyNotes(sheet, comments);
 
-  readSheetImages(context, sheetRels, sheet);
+  readSheetImages(context, sheetRels, references.result(), sheet);
   readSheetBackground(context, sheetRels, references.result(), sheet);
   if (sheetXml !== undefined) {
     readSheetPreservedReferences(context, sheetRels, references.result(), sheet);
-    readSheetCharts(context.pkg, sheetRels, sheet);
+    readSheetCharts(context.pkg, shownDrawingPath(sheetRels, references.result()), sheet);
     readCellFeatures(context, context.workbookRels, sheetXml, sheet);
     sheet[INTERNAL].preservedXml.push(...captureWorksheetXml(sheetXml));
     context.markup?.sheets.set(

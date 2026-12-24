@@ -174,17 +174,31 @@ function internImage(context: PackageReadContext, mediaPath: string): number | u
   return id;
 }
 
-// A sheet's anchored images live in a drawing part reached through the sheet's own relationships: a
-// relationship of type `.../drawing` names the drawing part, whose own relationships map each
+/**
+ * The drawing a sheet shows: the one its `<drawing>` element names. A relationship alone shows nothing, and
+ * a file may carry one its sheet never uses.
+ */
+export function shownDrawingPath(
+  sheetRels: PartRelationships,
+  referenceRelIds: WorksheetReferenceRelIds,
+): string | undefined {
+  const relId = referenceRelIds.drawing;
+  const record = relId === undefined ? undefined : sheetRels.byId(relId);
+  return record === undefined || record.external ? undefined : sheetRels.pathOf(record.target);
+}
+
+// A sheet's anchored images live in a drawing part reached through the sheet's own relationships: its
+// `<drawing>` element names the relationship, and the drawing part's own relationships map each
 // picture's embed id to a media part under `xl/media/`. Each anchor becomes a workbook image (deduped
 // by media path) placed back on the sheet at its two-cell anchor.
 export function readSheetImages(
   context: PackageReadContext,
   sheetRels: PartRelationships,
+  referenceRelIds: WorksheetReferenceRelIds,
   sheet: Worksheet,
 ): void {
   const {partText} = context.pkg;
-  const drawingPath = sheetRels.targetPath('drawing');
+  const drawingPath = shownDrawingPath(sheetRels, referenceRelIds);
   if (drawingPath === undefined) return;
   const drawingXml = partText(drawingPath);
   if (drawingXml === undefined) return;
@@ -320,11 +334,14 @@ export function readSheetPreservedReferences(
 
   // Relationship-wired references: a pivot table or slicer is reached through a sheet relationship
   // with no worksheet child pointing at it; Excel discovers it by scanning the sheet's rels. Preserve
-  // each so the pivots/slicers a fill-and-save workflow does not touch are not dropped.
+  // each so the pivots/slicers a fill-and-save workflow does not touch are not dropped. A drawing the sheet
+  // does not show is carried the same way: by its relationship, and still not shown.
+  const shown = shownDrawingPath(sheetRels, referenceRelIds);
   for (const record of sheetRels.records) {
     if (record.external) continue;
     if (
       isPreservedSheetRelType(record.type) ||
+      (isAnyRelType(record.type, 'drawing') && sheetRels.pathOf(record.target) !== shown) ||
       (isAnyRelType(record.type, 'image') && record.id !== referenceRelIds.picture)
     )
       capture(undefined, record.type, record.target, record.id);
