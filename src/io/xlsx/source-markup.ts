@@ -267,8 +267,7 @@ export function captureSheetMarkup(
   };
   for (const {name, start, end} of children) {
     if (!CAPTURED.has(name)) continue;
-    // The part was bounded when it was inflated; a list of filters or validations may be long.
-    const node = normalized(xmlTree(xml.slice(start, end), Infinity), namespaces);
+    const node = normalized(xmlTree(xml.slice(start, end)), namespaces);
     if (name !== 'extLst') add(name, node);
     else
       for (const ext of xmlChildren(node, 'ext')) {
@@ -789,7 +788,7 @@ export function applySheetMarkup(
   const at = (name: string) => children.filter((child) => child.name === name);
   const nodeAt = (name: string): XmlNode | undefined => {
     const range = at(name)[0];
-    return range === undefined ? undefined : xmlTree(xml.slice(range.start, range.end), Infinity);
+    return range === undefined ? undefined : xmlTree(xml.slice(range.start, range.end));
   };
   const replacements = new Map<string, readonly XmlNode[]>();
   const extensions = new Map<string, readonly XmlNode[]>();

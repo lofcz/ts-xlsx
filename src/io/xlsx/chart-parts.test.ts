@@ -6,6 +6,7 @@ import {Workbook} from '../../core/workbook.ts';
 import {resolveRelativePart} from '../opc/part-paths.ts';
 import {parseRelationshipRecords} from '../opc/read-opc.ts';
 import {chartXml} from './chart-xml.ts';
+import {mergeXlsxEdits} from './merge-edits.ts';
 import {readXlsx} from './read.ts';
 import {buildPackageParts, writeXlsx, writeXlsxAsync} from './write.ts';
 
@@ -178,4 +179,53 @@ test('structural edits move chart references and anchors with their owning sheet
   }
   assert.equal(report.charts[0]!.anchor.from.row, 2);
   assert.equal(report.charts[1]!.anchor.from.row, 2);
+});
+
+test('a chart holding the values of long series is written, read, changed and merged', () => {
+  const count = 25000;
+  const values = (factor: number): number[] =>
+    Array.from({length: count}, (_, index) => index * factor);
+  const workbook = new Workbook();
+  workbook.addWorksheet('Data').addChart(
+    {
+      type: 'line',
+      series: [
+        {name: 'A', values: {values: values(1)}},
+        {name: 'B', values: {values: values(2)}},
+      ],
+    },
+    anchor,
+  );
+  const original = writeXlsx(workbook);
+  const edited = readXlsx(original);
+  edited.requireWorksheet('Data').updateChart(0, {
+    series: [
+      {name: 'A', values: {values: [...values(1), 7, 8]}},
+      {name: 'B', values: {values: [...values(3), 9, 10]}},
+    ],
+  });
+  const {data} = mergeXlsxEdits(original, original, writeXlsx(edited), {
+    sheets: [{name: 'Data', originalName: 'Data', baselineName: 'Data'}],
+  });
+  const chart = readXlsx(data).requireWorksheet('Data').charts[0];
+  assert.ok(chart?.kind === 'chart');
+  assert.deepEqual(chart.options.series[1]?.values.values, [...values(3), 9, 10]);
+  const indexes = [
+    ...text(buildPackageParts(readXlsx(data)), 'xl/charts/chart1.xml').matchAll(
+      /<c:pt idx="(\d+)"/g,
+    ),
+  ].map((match) => Number(match[1]));
+  // The categories and the values of both series, each in order.
+  assert.equal(indexes.length, 4 * (count + 2));
+  assert.ok(indexes.every((index, position) => index === position % (count + 2)));
+});
+
+test('a workbook with more names than a small fragment has elements is written and read', () => {
+  const workbook = new Workbook();
+  workbook.addWorksheet('Data');
+  const count = 100001;
+  for (let index = 1; index <= count; index++)
+    workbook.defineName({name: `name_${index}`, refersTo: `Data!$A$${index}`});
+  const once = readXlsx(writeXlsx(workbook));
+  assert.equal(readXlsx(writeXlsx(once)).definedNames.length, count);
 });

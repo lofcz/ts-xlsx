@@ -8,7 +8,7 @@ import type {Worksheet} from '../../core/worksheet.ts';
 import {AuthoringError} from '../../errors.ts';
 import {mergeXml} from '../../xml/xml-merge.ts';
 import {directChildRange, elementRange, openElements, parseXml} from '../../xml/xml-read.ts';
-import {xmlChild, xmlChildren, xmlSerialize, xmlTree} from '../../xml/xml-tree.ts';
+import {xmlChild, xmlChildren, xmlSerialize, xmlTree, type XmlNode} from '../../xml/xml-tree.ts';
 import {escapeAttr, XML_DECLARATION} from '../../xml/xml.ts';
 import {RELATIONSHIPS_NS} from '../opc/namespaces.ts';
 import {relativePartPath, relsPathFor, resolveRelativePart} from '../opc/part-paths.ts';
@@ -26,12 +26,12 @@ const CHART_REL = `${RELATIONSHIPS_NS}/chart`;
 const DRAWING_REL = `${RELATIONSHIPS_NS}/drawing`;
 const CHART_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.drawingml.chart+xml';
 const DRAWING_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.drawing+xml';
-function chartFrame(node: import('../../xml/xml-tree.ts').XmlNode) {
+function chartFrame(node: XmlNode) {
   return (
     xmlChild(node, 'graphicFrame') ?? xmlChild(node, 'AlternateContent', 'Choice', 'graphicFrame')
   );
 }
-function chartId(node: import('../../xml/xml-tree.ts').XmlNode): string | undefined {
+function chartId(node: XmlNode): string | undefined {
   return xmlChild(chartFrame(node), 'graphic', 'graphicData', 'chart')?.attrs['r:id'];
 }
 const encoder = new TextEncoder();
@@ -63,7 +63,8 @@ function anchorXml(
   return drawingAnchorXml(anchor, frame);
 }
 
-function assertChartPart(part: ChartPart): void {
+// Refuse a chart part that is not one, and answer with the attributes of its root.
+function assertChartPart(part: ChartPart): Readonly<Record<string, string>> {
   parseXml(part.xml, {onOpen() {}});
   const root = elementRange(part.xml, ['chartSpace']);
   if (root === undefined) throw new AuthoringError('chart XML must have a chartSpace root');
@@ -77,6 +78,7 @@ function assertChartPart(part: ChartPart): void {
     seen.add(related.relationshipId);
     parseXml(related.xml, {onOpen() {}});
   }
+  return root.attrs;
 }
 
 /**
@@ -250,8 +252,7 @@ export function appendChartParts(
               ...(chart.options.title === undefined ? {} : {name: chart.options.title}),
             }
           : chart.part;
-      assertChartPart(part);
-      const extended = Object.values(xmlTree(part.xml).attrs).includes(CHARTEX_NS);
+      const extended = Object.values(assertChartPart(part)).includes(CHARTEX_NS);
       const contentType = extended ? CHARTEX_CONTENT_TYPE : CHART_CONTENT_TYPE;
       const path = allocate('xl/charts', 'chart');
       write(
@@ -293,29 +294,39 @@ export function appendChartParts(
     }
     const drawingTree = xmlTree(drawingXml);
     const removedShapes = new Set(sheet[INTERNAL].removedShapeIds);
-    const sourceId = (anchor: import('../../xml/xml-tree.ts').XmlNode): string | undefined => {
+    const sourceId = (anchor: XmlNode): string | undefined => {
       const body = xmlChild(anchor, 'sp') ?? xmlChild(anchor, 'cxnSp') ?? xmlChild(anchor, 'grpSp');
       return xmlChild(body ? xmlChildren(body)[0] : undefined, 'cNvPr')?.attrs.id;
     };
     drawingTree.children = drawingTree.children.filter(
       (child) => typeof child === 'string' || !removedShapes.has(sourceId(child) ?? ''),
     );
+    const anchors = new Map(
+      xmlChildren(drawingTree)
+        .reverse()
+        .map((anchor) => [sourceId(anchor), anchor]),
+    );
+    const replacements = new Map<XmlNode, XmlNode>();
+    const fresh: XmlNode[] = [];
     for (const shape of sheet.shapes) {
       if (shape.kind === 'xml' && shape.sourceId) {
-        const existing = xmlChildren(drawingTree).find(
-          (anchor) => sourceId(anchor) === shape.sourceId,
-        );
+        const existing = anchors.get(shape.sourceId);
         if (existing) {
           if (shape.splices?.length || shape.modified) {
             const replacement = shapeAnchors(shape, () => ++shapeId, true)[0];
-            if (replacement)
-              drawingTree.children[drawingTree.children.indexOf(existing)] = replacement;
+            if (replacement) replacements.set(existing, replacement);
           }
           continue;
         }
       }
-      drawingTree.children.push(...shapeAnchors(shape, () => ++shapeId));
+      fresh.push(...shapeAnchors(shape, () => ++shapeId));
     }
+    drawingTree.children = [
+      ...drawingTree.children.map((child) =>
+        typeof child === 'string' ? child : (replacements.get(child) ?? child),
+      ),
+      ...fresh,
+    ];
     write(drawingPath, XML_DECLARATION + xmlSerialize(drawingTree));
     write(drawingRelsPath, relsPartXml([...existingRels, ...ledger.relationships]));
   });

@@ -29,6 +29,11 @@ ExcelJS-to-`ts-xlsx` rewrite, is recorded in `git log` and the [ADR series](docs
 - **`xl/richData/rdRichValueTypes.xml` was dropped** from a workbook that has rich values.
 - **A cell with no fill or border inside a named style that has one took it back on the second round trip.** A
   merge did the same to a cell whose fill or border the editor had cleared.
+- **Large charts and long lists stopped a workbook with "XML fragment exceeds the node limit".** A chart of two
+  series of 25,000 values, 100,000 defined names or tens of thousands of sparklines could not be written or
+  read. How much a file may hold is bounded where its package is inflated.
+- **Several points or series added to a chart read from a file were written out of order.** Merging a large
+  chart, many shapes or many pictures also no longer takes time by the square of their number.
 - **`mergeXlsxEdits` refused a workbook with a chart sheet whose chart the model does not read.** A 3-D
   chart is one. The sheet now keeps its drawing whole, and a chart sheet keeps its zoom, print settings,
   protection and tab colour.

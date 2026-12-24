@@ -21,7 +21,7 @@ function drawingOf(workbook: Workbook, sheet: Worksheet): PreservedWorksheetRefe
   const temporary = new Workbook(),
     target = temporary.addWorksheet('Images');
   temporary.importImages(target, workbook.exportImages(sheet));
-  const {pkg} = openSpreadsheetPackage(writeXlsx(temporary), undefined);
+  const {pkg} = openSpreadsheetPackage(writeXlsx(temporary), Infinity);
   const entryPath = readPartRelationships('xl/worksheets/sheet1.xml', pkg.partText).targetPath(
     'drawing',
   );
@@ -46,21 +46,16 @@ function pictureState(ref: PreservedWorksheetReference | undefined) {
   const entry = ref?.parts.find((part) => part.path === ref.entryPath);
   const tree = entry ? xmlTree(decoder.decode(entry.bytes)) : undefined;
   const pictures = tree ? xmlChildren(tree).filter((node) => xmlChild(node, 'pic')) : [];
+  const rels = new Map(entry?.rels.map((rel) => [rel.id, rel]));
+  const media = new Map(ref?.parts.map((part) => [part.path, part.bytes]));
   const normalize = (node: XmlNode): unknown => ({
     name: node.name.split(':').at(-1),
     attrs: Object.fromEntries(
       Object.entries(node.attrs)
         .filter(([key]) => !key.startsWith('xmlns'))
         .map(([key, value]) => {
-          const rel = entry?.rels.find((item) => item.id === value && key.startsWith('r:'));
-          return [
-            key,
-            rel
-              ? rel.external
-                ? rel.targetPath
-                : ref?.parts.find((part) => part.path === rel.targetPath)?.bytes
-              : value,
-          ];
+          const rel = key.startsWith('r:') ? rels.get(value) : undefined;
+          return [key, rel ? (rel.external ? rel.targetPath : media.get(rel.targetPath)) : value];
         }),
     ),
     children: node.children.map((child) => (typeof child === 'string' ? child : normalize(child))),

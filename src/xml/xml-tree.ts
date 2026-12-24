@@ -3,20 +3,23 @@ import {parseXml} from './xml-read.ts';
 import {localName, type XmlAttributes} from './xml-scan.ts';
 import {escapeAttr, escapeText} from './xml.ts';
 
-/** A bounded XML fragment tree for editing small metadata parts, never worksheet cell grids. */
+/** An XML fragment as a tree, for editing metadata parts, never worksheet cell grids. */
 export interface XmlNode {
   name: string;
   attrs: Record<string, string>;
   children: (XmlNode | string)[];
 }
 
-export function xmlTree(xml: string, maxNodes = 100000): XmlNode {
+/**
+ * Parse a fragment whole. How large it may be is settled before it gets here: a part of a file was bounded
+ * when the package was inflated, and a part being written is the author's own. A count of nodes tells
+ * neither apart, since a chart of two long series has more of them than a small hostile file.
+ */
+export function xmlTree(xml: string): XmlNode {
   let root: XmlNode | undefined;
   const stack: XmlNode[] = [];
-  let count = 0;
   parseXml(xml, {
     onOpen(name: string, attrs: XmlAttributes, closed: boolean) {
-      if (++count > maxNodes) throw new XmlParseError('XML fragment exceeds the node limit');
       const node: XmlNode = {name, attrs: {...attrs}, children: []};
       const parent = stack.at(-1);
       if (parent) parent.children.push(node);
